@@ -250,270 +250,276 @@ export const buildDefaultDnsConfig = (enable: boolean) => ({
   dns: { ...DEFAULT_DNS_CONFIG, enable },
 })
 
-export const DnsViewer = forwardRef<DialogRef>((props, ref) => {
-  const { t } = useTranslation()
-  const { clash, mutateClash } = useClash()
+export const DnsViewer = forwardRef<DialogRef, { enabled: boolean }>(
+  ({ enabled }, ref) => {
+    const { t } = useTranslation()
+    const { mutateClash } = useClash()
 
-  const [, setOpen] = useState(false)
-  const [values, setValues] = useState<DnsValues>(defaultValues)
+    const [, setOpen] = useState(false)
+    const [values, setValues] = useState<DnsValues>(defaultValues)
 
-  const loadConfig = useCallback(async () => {
-    try {
-      const exists = await checkDnsConfigExists()
-      if (exists) {
-        const content = await getDnsConfigContent()
-        setValues(valuesFromConfig(yaml.load(content) as any))
-      } else {
+    const loadConfig = useCallback(async () => {
+      try {
+        const exists = await checkDnsConfigExists()
+        if (exists) {
+          const content = await getDnsConfigContent()
+          setValues(valuesFromConfig(yaml.load(content) as any))
+        } else {
+          setValues(defaultValues())
+        }
+      } catch (err) {
         setValues(defaultValues())
       }
-    } catch (err) {
-      setValues(defaultValues())
-    }
-  }, [])
+    }, [])
 
-  useImperativeHandle(ref, () => ({
-    open: () => {
-      setOpen(true)
-      void loadConfig()
-    },
-    close: () => setOpen(false),
-  }))
-
-  // Load existing DNS config when rendered inline (canExpand content)
-  useEffect(() => {
-    void loadConfig()
-  }, [loadConfig])
-
-  const set = (patch: Partial<DnsValues>) =>
-    setValues((v) => ({ ...v, ...patch }))
-
-  const generateConfig = () => {
-    const dnsConfig: any = {
-      enable: values.enable,
-      listen: values.listen,
-      'enhanced-mode': values.enhancedMode,
-      'fake-ip-range': values.fakeIpRange,
-      'fake-ip-filter-mode': values.fakeIpFilterMode,
-      'prefer-h3': values.preferH3,
-      'respect-rules': values.respectRules,
-      'use-hosts': values.useHosts,
-      'use-system-hosts': values.useSystemHosts,
-      ipv6: values.ipv6,
-      'fake-ip-filter': parseList(values.fakeIpFilter),
-      'default-nameserver': parseList(values.defaultNameserver),
-      nameserver: parseList(values.nameserver),
-      'direct-nameserver-follow-policy': values.directNameserverFollowPolicy,
-      'fallback-filter': {
-        geoip: values.fallbackGeoip,
-        'geoip-code': values.fallbackGeoipCode,
-        ipcidr: parseList(values.fallbackIpcidr),
-        domain: parseList(values.fallbackDomain),
+    useImperativeHandle(ref, () => ({
+      open: () => {
+        setOpen(true)
+        void loadConfig()
       },
-      fallback: parseList(values.fallback),
-      'proxy-server-nameserver': parseList(values.proxyServerNameserver),
-      'direct-nameserver': parseList(values.directNameserver),
+      close: () => setOpen(false),
+    }))
+
+    // Load existing DNS config when rendered inline (canExpand content)
+    useEffect(() => {
+      void loadConfig()
+    }, [loadConfig])
+
+    const set = (patch: Partial<DnsValues>) =>
+      setValues((v) => ({ ...v, ...patch }))
+
+    const generateConfig = () => {
+      const dnsConfig: any = {
+        enable: values.enable,
+        listen: values.listen,
+        'enhanced-mode': values.enhancedMode,
+        'fake-ip-range': values.fakeIpRange,
+        'fake-ip-filter-mode': values.fakeIpFilterMode,
+        'prefer-h3': values.preferH3,
+        'respect-rules': values.respectRules,
+        'use-hosts': values.useHosts,
+        'use-system-hosts': values.useSystemHosts,
+        ipv6: values.ipv6,
+        'fake-ip-filter': parseList(values.fakeIpFilter),
+        'default-nameserver': parseList(values.defaultNameserver),
+        nameserver: parseList(values.nameserver),
+        'direct-nameserver-follow-policy': values.directNameserverFollowPolicy,
+        'fallback-filter': {
+          geoip: values.fallbackGeoip,
+          'geoip-code': values.fallbackGeoipCode,
+          ipcidr: parseList(values.fallbackIpcidr),
+          domain: parseList(values.fallbackDomain),
+        },
+        fallback: parseList(values.fallback),
+        'proxy-server-nameserver': parseList(values.proxyServerNameserver),
+        'direct-nameserver': parseList(values.directNameserver),
+      }
+      const policy = parseNameserverPolicy(values.nameserverPolicy)
+      if (Object.keys(policy).length > 0) {
+        dnsConfig['nameserver-policy'] = policy
+      }
+      return dnsConfig
     }
-    const policy = parseNameserverPolicy(values.nameserverPolicy)
-    if (Object.keys(policy).length > 0) {
-      dnsConfig['nameserver-policy'] = policy
-    }
-    return dnsConfig
-  }
 
-  const onSave = useLockFn(async () => {
-    try {
-      const config: Record<string, any> = { dns: generateConfig() }
-      const hosts = parseHosts(values.hosts)
-      if (Object.keys(hosts).length > 0) config.hosts = hosts
+    const onSave = useLockFn(async () => {
+      try {
+        const config: Record<string, any> = { dns: generateConfig() }
+        const hosts = parseHosts(values.hosts)
+        if (Object.keys(hosts).length > 0) config.hosts = hosts
 
-      await saveDnsConfig(config)
-      const validation = await validateDnsConfig()
-      if (validation.status !== 'valid') {
-        Notice.error(
-          `${t('DNS Config Error')}: ${validation.message || ''}`,
-          5000,
-        )
-        return
+        await saveDnsConfig(config)
+        const validation = await validateDnsConfig()
+        if (validation.status !== 'valid') {
+          Notice.error(
+            `${t('DNS Config Error')}: ${validation.message || ''}`,
+            5000,
+          )
+          return
+        }
+        if (enabled) {
+          await applyDnsConfig(true)
+          mutateClash()
+        }
+        Notice.success(t('DNS Settings Saved'), 1000)
+        setOpen(false)
+      } catch (err: any) {
+        Notice.error(err.message || err.toString())
       }
-      if (clash?.dns?.enable) {
-        await applyDnsConfig(true)
-        mutateClash()
-      }
-      Notice.success(t('DNS Settings Saved'), 1000)
-      setOpen(false)
-    } catch (err: any) {
-      Notice.error(err.message || err.toString())
-    }
-  })
+    })
 
-  const switchRow = (label: string, key: keyof DnsValues) => (
-    <Expander
-      left={t(label)}
-      right={
-        <FluentSwitch
-          checked={values[key] as boolean}
-          onChange={(_, c) => set({ [key]: c.checked } as Partial<DnsValues>)}
-        />
-      }
-    />
-  )
-
-  const inputRow = (
-    label: string,
-    key: keyof DnsValues,
-    placeholder?: string,
-  ) => (
-    <Expander
-      left={t(label)}
-      right={
-        <Input
-          autoComplete="off"
-          spellCheck={false}
-          value={values[key] as string}
-          placeholder={placeholder}
-          onChange={(e) => set({ [key]: e.target.value } as Partial<DnsValues>)}
-        />
-      }
-    />
-  )
-
-  const textareaRow = (
-    label: string,
-    key: keyof DnsValues,
-    placeholder?: string,
-  ) => (
-    <Expander
-      left={t(label)}
-      right={
-        <Textarea
-          spellCheck={false}
-          style={{ width: 320 }}
-          resize="vertical"
-          value={values[key] as string}
-          placeholder={placeholder}
-          onChange={(e) => set({ [key]: e.target.value } as Partial<DnsValues>)}
-        />
-      }
-    />
-  )
-
-  return (
-    <>
-      <Caption1
-        style={{
-          display: 'block',
-          color: tokens.colorPaletteYellowForeground1,
-          padding: '4px 8px 8px',
-          fontStyle: 'italic',
-        }}
-      >
-        {t('DNS Settings Warning')}
-      </Caption1>
-
-      {switchRow('Enable', 'enable')}
-      {inputRow('DNS Listen', 'listen', ':53')}
-
+    const switchRow = (label: string, key: keyof DnsValues) => (
       <Expander
-        left={t('Enhanced Mode')}
+        left={t(label)}
         right={
-          <Select
-            value={values.enhancedMode}
-            onChange={(_, d) =>
-              set({ enhancedMode: d.value as DnsValues['enhancedMode'] })
+          <FluentSwitch
+            checked={values[key] as boolean}
+            onChange={(_, c) => set({ [key]: c.checked } as Partial<DnsValues>)}
+          />
+        }
+      />
+    )
+
+    const inputRow = (
+      label: string,
+      key: keyof DnsValues,
+      placeholder?: string,
+    ) => (
+      <Expander
+        left={t(label)}
+        right={
+          <Input
+            autoComplete="off"
+            spellCheck={false}
+            value={values[key] as string}
+            placeholder={placeholder}
+            onChange={(e) =>
+              set({ [key]: e.target.value } as Partial<DnsValues>)
             }
-          >
-            <option value="fake-ip">fake-ip</option>
-            <option value="redir-host">redir-host</option>
-          </Select>
+          />
         }
       />
+    )
 
-      {inputRow('Fake IP Range', 'fakeIpRange', '198.18.0.1/16')}
-
+    const textareaRow = (
+      label: string,
+      key: keyof DnsValues,
+      placeholder?: string,
+    ) => (
       <Expander
-        left={t('Fake IP Filter Mode')}
+        left={t(label)}
         right={
-          <Select
-            value={values.fakeIpFilterMode}
-            onChange={(_, d) =>
-              set({
-                fakeIpFilterMode: d.value as DnsValues['fakeIpFilterMode'],
-              })
+          <Textarea
+            spellCheck={false}
+            style={{ width: 320 }}
+            resize="vertical"
+            value={values[key] as string}
+            placeholder={placeholder}
+            onChange={(e) =>
+              set({ [key]: e.target.value } as Partial<DnsValues>)
             }
-          >
-            <option value="blacklist">blacklist</option>
-            <option value="whitelist">whitelist</option>
-          </Select>
+          />
         }
       />
+    )
 
-      {switchRow('IPv6', 'ipv6')}
-      {switchRow('Prefer H3', 'preferH3')}
-      {switchRow('Respect Rules', 'respectRules')}
-      {switchRow('Use Hosts', 'useHosts')}
-      {switchRow('Use System Hosts', 'useSystemHosts')}
-      {switchRow(
-        'Direct Nameserver Follow Policy',
-        'directNameserverFollowPolicy',
-      )}
+    return (
+      <>
+        <Caption1
+          style={{
+            display: 'block',
+            color: tokens.colorPaletteYellowForeground1,
+            padding: '4px 8px 8px',
+            fontStyle: 'italic',
+          }}
+        >
+          {t('DNS Settings Warning')}
+        </Caption1>
 
-      {textareaRow(
-        'Default Nameserver',
-        'defaultNameserver',
-        'system, 223.6.6.6, 8.8.8.8',
-      )}
-      {textareaRow(
-        'Nameserver',
-        'nameserver',
-        '8.8.8.8, https://doh.pub/dns-query',
-      )}
-      {textareaRow('Fallback', 'fallback', 'https://dns.google/dns-query')}
-      {textareaRow(
-        'Proxy Server Nameserver',
-        'proxyServerNameserver',
-        'https://doh.pub/dns-query',
-      )}
-      {textareaRow(
-        'Direct Nameserver',
-        'directNameserver',
-        'system, 223.6.6.6',
-      )}
-      {textareaRow('Fake IP Filter', 'fakeIpFilter', '*.lan, *.local')}
-      {textareaRow(
-        'Nameserver Policy',
-        'nameserverPolicy',
-        '+.arpa=10.0.0.1, rule-set:cn=https://doh.pub/dns-query',
-      )}
+        {switchRow('Enable', 'enable')}
+        {inputRow('DNS Listen', 'listen', ':53')}
 
-      {switchRow('Fallback Filter GeoIP', 'fallbackGeoip')}
-      {inputRow('GeoIP Code', 'fallbackGeoipCode', 'CN')}
-      {textareaRow('Fallback IP CIDR', 'fallbackIpcidr', '240.0.0.0/4')}
-      {textareaRow('Fallback Domain', 'fallbackDomain', '+.google.com')}
-      {textareaRow(
-        'Hosts',
-        'hosts',
-        '*.clash.dev=127.0.0.1, test.com=1.1.1.1;2.2.2.2',
-      )}
-
-      <Expander
-        right={
-          <>
-            <FluentButton
-              onClick={() => set(defaultValues())}
-              style={{ marginBlock: 4 }}
+        <Expander
+          left={t('Enhanced Mode')}
+          right={
+            <Select
+              value={values.enhancedMode}
+              onChange={(_, d) =>
+                set({ enhancedMode: d.value as DnsValues['enhancedMode'] })
+              }
             >
-              {t('Reset to Default')}
-            </FluentButton>
-            <FluentButton
-              appearance="primary"
-              onClick={onSave}
-              style={{ marginBlock: 4 }}
+              <option value="fake-ip">fake-ip</option>
+              <option value="redir-host">redir-host</option>
+            </Select>
+          }
+        />
+
+        {inputRow('Fake IP Range', 'fakeIpRange', '198.18.0.1/16')}
+
+        <Expander
+          left={t('Fake IP Filter Mode')}
+          right={
+            <Select
+              value={values.fakeIpFilterMode}
+              onChange={(_, d) =>
+                set({
+                  fakeIpFilterMode: d.value as DnsValues['fakeIpFilterMode'],
+                })
+              }
             >
-              {t('Save')}
-            </FluentButton>
-          </>
-        }
-      />
-    </>
-  )
-})
+              <option value="blacklist">blacklist</option>
+              <option value="whitelist">whitelist</option>
+            </Select>
+          }
+        />
+
+        {switchRow('IPv6', 'ipv6')}
+        {switchRow('Prefer H3', 'preferH3')}
+        {switchRow('Respect Rules', 'respectRules')}
+        {switchRow('Use Hosts', 'useHosts')}
+        {switchRow('Use System Hosts', 'useSystemHosts')}
+        {switchRow(
+          'Direct Nameserver Follow Policy',
+          'directNameserverFollowPolicy',
+        )}
+
+        {textareaRow(
+          'Default Nameserver',
+          'defaultNameserver',
+          'system, 223.6.6.6, 8.8.8.8',
+        )}
+        {textareaRow(
+          'Nameserver',
+          'nameserver',
+          '8.8.8.8, https://doh.pub/dns-query',
+        )}
+        {textareaRow('Fallback', 'fallback', 'https://dns.google/dns-query')}
+        {textareaRow(
+          'Proxy Server Nameserver',
+          'proxyServerNameserver',
+          'https://doh.pub/dns-query',
+        )}
+        {textareaRow(
+          'Direct Nameserver',
+          'directNameserver',
+          'system, 223.6.6.6',
+        )}
+        {textareaRow('Fake IP Filter', 'fakeIpFilter', '*.lan, *.local')}
+        {textareaRow(
+          'Nameserver Policy',
+          'nameserverPolicy',
+          '+.arpa=10.0.0.1, rule-set:cn=https://doh.pub/dns-query',
+        )}
+
+        {switchRow('Fallback Filter GeoIP', 'fallbackGeoip')}
+        {inputRow('GeoIP Code', 'fallbackGeoipCode', 'CN')}
+        {textareaRow('Fallback IP CIDR', 'fallbackIpcidr', '240.0.0.0/4')}
+        {textareaRow('Fallback Domain', 'fallbackDomain', '+.google.com')}
+        {textareaRow(
+          'Hosts',
+          'hosts',
+          '*.clash.dev=127.0.0.1, test.com=1.1.1.1;2.2.2.2',
+        )}
+
+        <Expander
+          right={
+            <>
+              <FluentButton
+                onClick={() => set(defaultValues())}
+                style={{ marginBlock: 4 }}
+              >
+                {t('Reset to Default')}
+              </FluentButton>
+              <FluentButton
+                appearance="primary"
+                onClick={onSave}
+                style={{ marginBlock: 4 }}
+              >
+                {t('Save')}
+              </FluentButton>
+            </>
+          }
+        />
+      </>
+    )
+  },
+)

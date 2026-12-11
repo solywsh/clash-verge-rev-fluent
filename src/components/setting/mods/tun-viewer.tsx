@@ -2,6 +2,8 @@ import {
   Switch as FluentSwitch,
   Button as FluentButton,
   Input,
+  Dropdown,
+  Option,
 } from '@fluentui/react-components'
 import { useLockFn } from 'ahooks'
 import { forwardRef, useImperativeHandle, useState } from 'react'
@@ -20,36 +22,31 @@ export const TunViewer = forwardRef<DialogRef>((props, ref) => {
 
   const { clash, mutateClash, patchClash } = useClash()
 
-  const [, setOpen] = useState(false)
-  const [values, setValues] = useState({
-    stack: 'mixed',
-    device: 'Mihomo',
-    autoRoute: true,
-    autoDetectInterface: true,
-    dnsHijack: ['any:53'],
-    strictRoute: false,
-    mtu: 1500,
-  })
-
+  const tun = clash?.tun
+  const initial = {
+    stack: tun?.stack ?? 'mixed',
+    dnsMode: tun?.['dns-mode'] ?? '',
+    device: tun?.device ?? 'Mihomo',
+    autoRoute: tun?.['auto-route'] ?? true,
+    autoDetectInterface: tun?.['auto-detect-interface'] ?? true,
+    dnsHijack: tun?.['dns-hijack'] ?? ['any:53'],
+    strictRoute: tun?.['strict-route'] ?? false,
+    mtu: tun?.mtu ?? 1500,
+  }
+  const [draft, setDraft] = useState<typeof initial>()
+  const values = draft ?? initial
+  const setValues = (change: (value: typeof initial) => typeof initial) =>
+    setDraft((previous) => change(previous ?? initial))
   useImperativeHandle(ref, () => ({
-    open: () => {
-      setOpen(true)
-      setValues({
-        stack: clash?.tun.stack ?? 'mixed',
-        device: clash?.tun.device ?? 'Mihomo',
-        autoRoute: clash?.tun['auto-route'] ?? true,
-        autoDetectInterface: clash?.tun['auto-detect-interface'] ?? true,
-        dnsHijack: clash?.tun['dns-hijack'] ?? ['any:53'],
-        strictRoute: clash?.tun['strict-route'] ?? false,
-        mtu: clash?.tun.mtu ?? 1500,
-      })
-    },
-    close: () => setOpen(false),
+    open: () => setDraft(undefined),
+    close: () => setDraft(undefined),
   }))
 
   const onSave = useLockFn(async () => {
     try {
       const tun = {
+        ...clash?.tun,
+        'dns-mode': values.dnsMode,
         stack: values.stack,
         device: values.device === '' ? 'Mihomo' : values.device,
         'auto-route': values.autoRoute,
@@ -68,11 +65,11 @@ export const TunViewer = forwardRef<DialogRef>((props, ref) => {
       )
       try {
         await enhanceProfiles()
+        setDraft(undefined)
         Notice.success(t('Settings Applied'), 1000)
       } catch (err: any) {
         Notice.error(err.message || err.toString(), 3000)
       }
-      setOpen(false)
     } catch (err: any) {
       Notice.error(err.message || err.toString())
     }
@@ -95,6 +92,24 @@ export const TunViewer = forwardRef<DialogRef>((props, ref) => {
         }
       ></Expander>
 
+      <Expander
+        left={t('TUN DNS Mode')}
+        right={
+          <Dropdown
+            value={values.dnsMode || t('Default')}
+            selectedOptions={[values.dnsMode]}
+            onOptionSelect={(_, data) =>
+              setValues((v) => ({ ...v, dnsMode: data.optionValue ?? '' }))
+            }
+          >
+            {['', 'disabled', 'native', 'hijack'].map((mode) => (
+              <Option key={mode} value={mode}>
+                {mode || t('Default')}
+              </Option>
+            ))}
+          </Dropdown>
+        }
+      />
       <Expander
         left={t('Device')}
         right={

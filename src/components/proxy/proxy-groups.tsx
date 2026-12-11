@@ -12,6 +12,7 @@ import {
   deleteConnection,
   getGroupProxyDelays,
 } from '@/services/api'
+import { recordSelectedNode } from '@/services/cmds'
 import delayManager from '@/services/delay'
 
 import { BaseEmpty } from '../base'
@@ -31,7 +32,7 @@ export const ProxyGroups = (props: Props) => {
   const { renderList, onProxies, onHeadState } = useRenderList(mode)
 
   const { verge } = useVerge()
-  const { current, patchCurrent } = useProfiles()
+  const { current, mutateProfiles } = useProfiles()
   const timeout = verge?.default_latency_timeout || 10000
 
   const virtuosoRef = useRef<VirtuosoHandle>(null)
@@ -74,18 +75,8 @@ export const ProxyGroups = (props: Props) => {
 
       // 保存到selected中
       if (!current) return
-      if (!current.selected) current.selected = []
-
-      const index = current.selected.findIndex(
-        (item) => item.name === group.name,
-      )
-
-      if (index < 0) {
-        current.selected.push({ name, now: proxy.name })
-      } else {
-        current.selected[index] = { name, now: proxy.name }
-      }
-      await patchCurrent({ selected: current.selected })
+      await recordSelectedNode(name, proxy.name)
+      await mutateProfiles()
     },
   )
 

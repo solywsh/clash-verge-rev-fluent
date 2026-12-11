@@ -1,7 +1,4 @@
 import { Box, LinearProgress, Button } from '@mui/material'
-import { Event, UnlistenFn } from '@tauri-apps/api/event'
-import { relaunch } from '@tauri-apps/plugin-process'
-import { open as openUrl } from '@tauri-apps/plugin-shell'
 import { useLockFn } from 'ahooks'
 import { forwardRef, useImperativeHandle, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,12 +6,14 @@ import ReactMarkdown from 'react-markdown'
 import useSWR from 'swr'
 
 import { BaseDialog, DialogRef, Notice } from '@/components/base'
-import { useListen } from '@/hooks/use-listen'
 import { portableFlag } from '@/pages/_layout'
+import {
+  installUpdate,
+  restartApp as relaunch,
+  openWebUrl as openUrl,
+} from '@/services/cmds'
 import { useUpdateState, useSetUpdateState } from '@/services/states'
 import { checkUpdateThrottled } from '@/services/update-check'
-
-let eventListener: UnlistenFn | null = null
 
 export const UpdateViewer = forwardRef<DialogRef>((props, ref) => {
   const { t } = useTranslation()
@@ -23,7 +22,6 @@ export const UpdateViewer = forwardRef<DialogRef>((props, ref) => {
 
   const updateState = useUpdateState()
   const setUpdateState = useSetUpdateState()
-  const { addListener } = useListen()
 
   const { data: updateInfo } = useSWR(
     'checkUpdate',
@@ -72,21 +70,16 @@ export const UpdateViewer = forwardRef<DialogRef>((props, ref) => {
     // Reset progress for a fresh download (avoid stale values when re-opened).
     setDownloaded(0)
     setTotal(0)
-    if (eventListener !== null) {
-      eventListener()
-    }
-    eventListener = await addListener(
-      'tauri://update-download-progress',
-      (e: Event<any>) => {
-        // contentLength only arrives with the "Started" event; keep it once set.
-        const { contentLength, chunkLength } = e.payload ?? {}
-        if (contentLength) setTotal(contentLength)
-        setDownloaded((a) => a + (chunkLength ?? 0))
-      },
-    )
     try {
-      await updateInfo.downloadAndInstall()
-      await relaunch()
+      const installed = await installUpdate(updateInfo.version, (event) => {
+        if (event.event === 'Started') {
+          setDownloaded(0)
+          setTotal(event.data.contentLength ?? 0)
+        } else if (event.event === 'Progress') {
+          setDownloaded((a) => a + event.data.chunkLength)
+        }
+      })
+      if (installed) await relaunch()
     } catch (err: any) {
       Notice.error(err?.message || err.toString())
     } finally {
@@ -124,11 +117,22 @@ export const UpdateViewer = forwardRef<DialogRef>((props, ref) => {
     >
       <Box sx={{ height: 'calc(100% - 10px)', overflow: 'auto' }}>
         <ReactMarkdown
+          skipHtml
+          disallowedElements={['img']}
           components={{
             a: ({ node, ...props }) => {
               const { children } = props
               return (
-                <a {...props} target="_blank">
+                <a
+                  {...props}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    if (props.href)
+                      void openUrl(props.href).catch((err) =>
+                        Notice.error(String(err)),
+                      )
+                  }}
+                >
                   {children}
                 </a>
               )

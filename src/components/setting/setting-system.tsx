@@ -19,7 +19,7 @@ import useSWR from 'swr'
 import { DialogRef, Notice } from '@/components/base'
 import { useVerge } from '@/hooks/use-verge'
 import {
-  isServiceAvailable,
+  getRuntimeState,
   installService,
   uninstallService,
   reinstallService,
@@ -60,18 +60,15 @@ const SettingSystem = ({ onError, hideTitle }: Props) => {
 
   const { verge, mutateVerge, patchVerge } = useVerge()
 
-  // Service status: the command resolves to true when reachable and rejects when
-  // not, so treat any error as "not installed".
-  const {
-    data: serviceData,
-    error: serviceError,
-    mutate: mutateServiceStatus,
-  } = useSWR('isServiceAvailable', isServiceAvailable, {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
-  })
-  const serviceAvailable = serviceData === true && !serviceError
+  const { data: runtimeState, mutate: mutateServiceStatus } = useSWR(
+    'getRuntimeState',
+    getRuntimeState,
+  )
+  const serviceNeedsRepair =
+    runtimeState?.service === 'versionMismatch' ||
+    runtimeState?.service === 'unavailable'
 
+  const serviceAvailable = runtimeState?.serviceUsable
   const runServiceAction = async (fn: () => Promise<void>) => {
     try {
       await fn()
@@ -130,15 +127,18 @@ const SettingSystem = ({ onError, hideTitle }: Props) => {
                 : tokens.colorNeutralForeground4,
             }}
           >
-            {serviceAvailable
-              ? t('Service Installed')
-              : t('Service Not Installed')}
+            {serviceNeedsRepair
+              ? t('Service needs repair')
+              : serviceAvailable
+                ? t('Service Installed')
+                : t('Service Not Installed')}
           </Caption1>
-          {serviceAvailable ? (
+          {serviceAvailable || serviceNeedsRepair ? (
             <>
               <Button
                 size="small"
                 style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                disabled={!runtimeState || runtimeState.opInFlight}
                 onClick={() => runServiceAction(reinstallService)}
               >
                 {t('Reinstall Service')}
@@ -146,6 +146,7 @@ const SettingSystem = ({ onError, hideTitle }: Props) => {
               <Button
                 size="small"
                 style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                disabled={!runtimeState || runtimeState.opInFlight}
                 onClick={() => runServiceAction(uninstallService)}
               >
                 {t('Uninstall Service')}
@@ -156,6 +157,7 @@ const SettingSystem = ({ onError, hideTitle }: Props) => {
               size="small"
               appearance="primary"
               style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+              disabled={!runtimeState || runtimeState.opInFlight}
               onClick={() => runServiceAction(installService)}
             >
               {t('Install Service')}
@@ -180,9 +182,7 @@ const SettingSystem = ({ onError, hideTitle }: Props) => {
             onChangeData({ enable_tun_mode: e })
           }}
           onGuard={(e) => {
-            // Block enabling TUN until the privileged service is installed
-            // (no silent auto-install). Rejecting reverts the switch.
-            if (e && !serviceAvailable) {
+            if (e && !runtimeState?.tunCapable) {
               return Promise.reject(new Error(t('Tun Mode Service Required')))
             }
             return patchVerge({ enable_tun_mode: e })

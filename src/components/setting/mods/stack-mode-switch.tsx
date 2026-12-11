@@ -42,6 +42,7 @@ export function FluentModeSwitch(props: Props) {
     { key: 'system', text: 'System' },
     { key: 'gvisor', text: 'gVisor' },
     { key: 'mixed', text: 'Mixed' },
+    { key: 'mips', text: 'MIPS' },
   ]
 
   const selectText = options.find((option) => option.key === value)?.text

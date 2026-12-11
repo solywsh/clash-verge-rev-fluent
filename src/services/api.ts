@@ -6,16 +6,15 @@
 // now bridges to that plugin (`tauri-plugin-mihomo-api`) instead, keeping the
 // same exported function names and return shapes so existing consumers and the
 // frontend `I*` types are unaffected.
+import { invoke } from '@tauri-apps/api/core'
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import {
   getVersion as mihomoGetVersion,
   getBaseConfig,
   updateGeo,
-  upgradeCore as mihomoUpgradeCore,
   getRules as mihomoGetRules,
   delayProxyByName,
   selectNodeForGroup,
-  getProxies as mihomoGetProxies,
   getProxyProviders as mihomoGetProxyProviders,
   getRuleProviders as mihomoGetRuleProviders,
   healthcheckProxyProvider,
@@ -53,11 +52,6 @@ export const updateGeoData = async () => {
   return updateGeo()
 }
 
-/// Upgrade clash core
-export const upgradeCore = async () => {
-  return mihomoUpgradeCore()
-}
-
 /// Get current rules
 export const getRules = async () => {
   const response = await mihomoGetRules()
@@ -83,89 +77,70 @@ export const updateProxy = async (group: string, proxy: string) => {
   return selectNodeForGroup(group, proxy)
 }
 
-// get proxy
-export const getProxiesInner = async () => {
-  const response = await mihomoGetProxies()
-  return (response?.proxies || {}) as Record<string, IProxyItem>
+type GroupView = Omit<IProxyItem, 'all'> & {
+  members: Array<{
+    name: string
+    kind: 'group' | 'node' | 'unresolved'
+    recordId?: string
+  }>
 }
 
-/// Get the Proxy information
+interface ProxyView {
+  global?: GroupView
+  groups: GroupView[]
+  records: Record<string, IProxyItem & { source: { providerName?: string } }>
+  standalone: string[]
+}
+
+// Resolve by record ID so two providers may safely expose the same node name.
 export const getProxies = async () => {
-  const [proxyRecord, providerRecord] = await Promise.all([
-    getProxiesInner(),
-    getProxyProviders(),
-  ])
-  // provider name map
-  const providerMap = Object.fromEntries(
-    Object.entries(providerRecord).flatMap(([provider, item]) =>
-      item.proxies.map((p) => [p.name, { ...p, provider }]),
-    ),
+  const view = await invoke<ProxyView>('get_proxy_view')
+  const byId = (id: string): IProxyItem => {
+    const { source, ...item } = view.records[id]
+    return { ...item, provider: source.providerName }
+  }
+  const proxies = view.standalone.map(byId)
+  const records: Record<string, IProxyItem> = Object.fromEntries(
+    proxies.map((node) => [node.name, node]),
   )
-
-  // compatible with proxy-providers
-  const generateItem = (name: string) => {
-    if (proxyRecord[name]) return proxyRecord[name]
-    if (providerMap[name]) return providerMap[name]
-    return {
-      name,
-      type: 'unknown',
-      udp: false,
-      xudp: false,
-      tfo: false,
-      mptcp: false,
-      smux: false,
-      history: [],
-    }
+  for (const { members, ...group } of view.groups) {
+    records[group.name] = { ...group, all: members.map((m) => m.name) }
   }
 
-  const { GLOBAL: global, DIRECT: direct, REJECT: reject } = proxyRecord
-
-  let groups: IProxyGroupItem[] = Object.values(proxyRecord).reduce<
-    IProxyGroupItem[]
-  >((acc, each) => {
-    if (each.name !== 'GLOBAL' && each.all) {
-      acc.push({
-        ...each,
-        all: each.all!.map((item) => generateItem(item)),
-      })
-    }
-
-    return acc
-  }, [])
-
-  if (global?.all) {
-    const globalGroups: IProxyGroupItem[] = global.all.reduce<
-      IProxyGroupItem[]
-    >((acc, name) => {
-      if (proxyRecord[name]?.all) {
-        acc.push({
-          ...proxyRecord[name],
-          all: proxyRecord[name].all!.map((item) => generateItem(item)),
-        })
-      }
-      return acc
-    }, [])
-
-    const globalNames = new Set(globalGroups.map((each) => each.name))
-    groups = groups
-      .filter((group) => {
-        return !globalNames.has(group.name)
-      })
-      .concat(globalGroups)
+  const missing = (name: string): IProxyItem => ({
+    name,
+    type: 'unknown',
+    udp: false,
+    xudp: false,
+    tfo: false,
+    mptcp: false,
+    smux: false,
+    history: [],
+  })
+  const expand = ({ members, ...group }: GroupView): IProxyGroupItem => ({
+    ...group,
+    all: members.map((member) => {
+      if (member.kind === 'node' && member.recordId)
+        return byId(member.recordId)
+      if (
+        member.kind === 'group' &&
+        Object.prototype.hasOwnProperty.call(records, member.name)
+      )
+        return records[member.name]
+      return missing(member.name)
+    }),
+  })
+  const global = view.global
+    ? expand(view.global)
+    : { ...missing('GLOBAL'), all: [] }
+  records.GLOBAL = { ...global, all: global.all.map((item) => item.name) }
+  return {
+    global,
+    direct: records.DIRECT,
+    groups: view.groups.map(expand),
+    records,
+    proxies,
   }
-
-  const proxies = [direct, reject].concat(
-    Object.values(proxyRecord).filter(
-      (p) => !p.all?.length && p.name !== 'DIRECT' && p.name !== 'REJECT',
-    ),
-  )
-
-  const _global: IProxyGroupItem = {
-    ...global,
-    all: global?.all?.map((item) => generateItem(item)) || [],
-  }
-
-  return { global: _global, direct, groups, records: proxyRecord, proxies }
 }
 
 // get proxy providers
@@ -178,9 +153,9 @@ export const getProxyProviders = async () => {
   >
 
   return Object.fromEntries(
-    Object.entries(providers).filter(([key, item]) => {
+    Object.entries(providers).filter(([, item]) => {
       const type = item.vehicleType.toLowerCase()
-      return type === 'http' || type === 'file'
+      return type === 'http' || type === 'file' || type === 'inline'
     }),
   )
 }
@@ -194,7 +169,7 @@ export const getRuleProviders = async () => {
   >
 
   return Object.fromEntries(
-    Object.entries(providers).filter(([key, item]) => {
+    Object.entries(providers).filter(([, item]) => {
       const type = item.vehicleType.toLowerCase()
       return type === 'http' || type === 'file'
     }),

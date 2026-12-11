@@ -1,6 +1,6 @@
 {
   "name": "clash-verge",
-  "version": "2.5.8",
+  "version": "2.5.9",
   "license": "GPL-3.0-only",
   "scripts": {
     "dev": "cross-env RUST_BACKTRACE=1 tauri dev",
@@ -77,7 +77,7 @@
     "sockette": "^2.0.6",
     "swr": "^2.3.0",
     "tar": "^7.4.3",
-    "tauri-plugin-mihomo-api": "github:clash-verge-rev/tauri-plugin-mihomo#cf97ff99e390a9b437d5cf94c6f454f024fc8f69",
+    "tauri-plugin-mihomo-api": "github:clash-verge-rev/tauri-plugin-mihomo#7a03d16f4d39b1bb885b7babe66b9e153e34b615",
     "types-pac": "^1.0.3",
     "zustand": "^5.0.2"
   },

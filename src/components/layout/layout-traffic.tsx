@@ -4,18 +4,19 @@ import {
   MemoryRounded,
 } from '@mui/icons-material'
 import { Box, Typography } from '@mui/material'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRSubscription from 'swr/subscription'
 
 import { useClashInfo } from '@/hooks/use-clash'
+import { useTraffic } from '@/hooks/use-traffic'
 import { useVerge } from '@/hooks/use-verge'
 import { useVisibility } from '@/hooks/use-visibility'
 import { isDebugEnabled, gc } from '@/services/api'
 import parseTraffic from '@/utils/parse-traffic'
 import { createMihomoWs } from '@/utils/websocket'
 
-import { TrafficGraph, type TrafficRef } from './traffic-graph'
+import { TrafficGraph } from './traffic-graph'
 
 interface MemoryUsage {
   inuse: number
@@ -31,46 +32,14 @@ export const LayoutTraffic = () => {
   // whether hide traffic graph
   const trafficGraph = verge?.traffic_graph ?? true
 
-  const trafficRef = useRef<TrafficRef>(null)
   const pageVisible = useVisibility()
   const [isDebug, setIsDebug] = useState(false)
 
   useEffect(() => {
     isDebugEnabled().then((flag) => setIsDebug(flag))
-    return () => {}
-  }, [isDebug])
+  }, [])
 
-  const { data: traffic = { up: 0, down: 0 } } = useSWRSubscription<
-    ITrafficItem,
-    any,
-    'getRealtimeTraffic' | null
-  >(
-    clashInfo && pageVisible ? 'getRealtimeTraffic' : null,
-    (_key, { next }) => {
-      const s = createMihomoWs(
-        { stream: 'traffic' },
-        {
-          onmessage(event) {
-            const data = JSON.parse(event.data) as ITrafficItem
-            trafficRef.current?.appendData(data)
-            next(null, data)
-          },
-          onerror(err) {
-            s.close()
-            next(err, { up: 0, down: 0 })
-          },
-        },
-      )
-
-      return () => {
-        s.close()
-      }
-    },
-    {
-      fallbackData: { up: 0, down: 0 },
-      keepPreviousData: true,
-    },
-  )
+  const { samples, traffic } = useTraffic(!!clashInfo && pageVisible)
 
   /* --------- meta memory information --------- */
 
@@ -135,11 +104,8 @@ export const LayoutTraffic = () => {
   return (
     <Box position="absolute" sx={{ bottom: 24, width: '180px' }}>
       {trafficGraph && pageVisible && (
-        <div
-          style={{ width: '100%', height: 60, marginBottom: 6 }}
-          onClick={trafficRef.current?.toggleStyle}
-        >
-          <TrafficGraph ref={trafficRef} />
+        <div style={{ width: '100%', height: 60, marginBottom: 6 }}>
+          <TrafficGraph samples={samples} />
         </div>
       )}
 

@@ -55,9 +55,10 @@ export const useRenderList = (mode: string) => {
       (mode === 'rule' && !groups.length) ||
       (mode === 'global' && proxies.length < 2)
     ) {
-      setTimeout(() => mutateProxies(), 500)
+      const timer = setTimeout(() => mutateProxies(), 500)
+      return () => clearTimeout(timer)
     }
-  }, [proxiesData, mode])
+  }, [proxiesData, mode, mutateProxies])
 
   const renderList: IRenderItem[] = useMemo(() => {
     if (!proxiesData) return []
@@ -65,9 +66,11 @@ export const useRenderList = (mode: string) => {
     // global 和 direct 使用展开的样式
     const useRule = mode === 'rule' || mode === 'script'
     const renderGroups =
-      (useRule && proxiesData.groups.length
-        ? proxiesData.groups
-        : [proxiesData.global!]) || []
+      mode === 'global'
+        ? [proxiesData.global, ...proxiesData.groups]
+        : useRule && proxiesData.groups.length
+          ? proxiesData.groups
+          : [proxiesData.global]
 
     const retList = renderGroups.flatMap((group) => {
       const headState = headStates[group.name] || DEFAULT_STATE
@@ -75,7 +78,7 @@ export const useRenderList = (mode: string) => {
         { type: 0, key: group.name, group, headState },
       ]
 
-      if (headState?.open || !useRule) {
+      if (headState?.open || group.name === 'GLOBAL') {
         const proxies = filterSort(
           group.all,
           group.name,

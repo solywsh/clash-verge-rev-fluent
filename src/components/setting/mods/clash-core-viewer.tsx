@@ -19,8 +19,8 @@ import { mutate } from 'swr'
 import { BaseDialog, DialogRef, Notice } from '@/components/base'
 import { useVerge } from '@/hooks/use-verge'
 import { tokens } from '@/pages/_fluent_theme'
-import { closeAllConnections, upgradeCore } from '@/services/api'
-import { changeClashCore, restartCore } from '@/services/cmds'
+import { closeAllConnections } from '@/services/api'
+import { changeClashCore, restartCore, upgradeCore } from '@/services/cmds'
 
 const VALID_CORE = [
   { name: 'Mihomo', core: 'verge-mihomo', chip: 'Release Version' },
@@ -59,16 +59,16 @@ export const ClashCoreViewer = forwardRef<DialogRef>((props, ref) => {
   const { clash_core = 'verge-mihomo' } = verge ?? {}
 
   const onCoreChange = useLockFn(async (core: string) => {
-    if (core === clash_core) return
+    if (upgrading || core === clash_core) return
 
     try {
       closeAllConnections()
       await changeClashCore(core)
-      mutateVerge()
-      setTimeout(() => {
-        mutate('getClashConfig')
-        mutate('getVersion')
-      }, 100)
+      await Promise.all([
+        mutateVerge(),
+        mutate('getClashConfig'),
+        mutate('getVersion'),
+      ])
       Notice.success(t('Switched to _clash Core', { core: `${core}` }), 1000)
     } catch (err: any) {
       Notice.error(err?.message || err.toString())
@@ -87,12 +87,22 @@ export const ClashCoreViewer = forwardRef<DialogRef>((props, ref) => {
   const onUpgrade = useLockFn(async () => {
     try {
       setUpgrading(true)
-      await upgradeCore()
-      setUpgrading(false)
-      Notice.success(t(`Core Version Updated`), 1000)
+      const { upgraded } = await upgradeCore()
+      await Promise.all([
+        mutate('getVersion'),
+        mutate('getRuntimeConfig'),
+        mutate('getProxies'),
+      ])
+      Notice.success(
+        t(
+          upgraded ? 'Core Version Updated' : 'Currently on the Latest Version',
+        ),
+        2000,
+      )
     } catch (err: any) {
+      Notice.error(err?.message || String(err))
+    } finally {
       setUpgrading(false)
-      Notice.error(err?.response.data.message || err.toString())
     }
   })
 
@@ -128,6 +138,7 @@ export const ClashCoreViewer = forwardRef<DialogRef>((props, ref) => {
               appearance="primary"
               size="small"
               icon={<RestartAltRounded fontSize="inherit" />}
+              disabled={upgrading}
               onClick={onRestart}
             >
               {t('Restart')}

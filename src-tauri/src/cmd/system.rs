@@ -1,11 +1,19 @@
-use std::sync::Arc;
+use crate::core::{
+    notification::{self, PendingFailure},
+    runstate::{RUN_STATE, RunStateView},
+};
 
-use crate::core::{CoreManager, manager::RunningMode};
-
-/// 获取当前内核运行模式
+/// Returns one coherent core/service snapshot instead of independently refreshed state.
 #[tauri::command]
-pub async fn get_running_mode() -> Result<Arc<RunningMode>, String> {
-    Ok(CoreManager::global().get_running_mode())
+#[specta::specta]
+pub async fn get_runtime_state() -> Result<RunStateView, String> {
+    Ok(RUN_STATE.settled().await.to_view())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_pending_failures() -> Vec<PendingFailure> {
+    notification::pending_failures()
 }
 
 /// 获取系统强调色 (Fluent 主题用)
@@ -14,6 +22,7 @@ pub async fn get_running_mode() -> Result<Arc<RunningMode>, String> {
 /// 返回形如 `rgb(r,g,b)`;其他平台返回 `None`,前端回退到默认色。
 #[cfg(windows)]
 #[tauri::command]
+#[specta::specta]
 pub fn system_accent_color() -> Option<String> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
 
@@ -24,6 +33,7 @@ pub fn system_accent_color() -> Option<String> {
 
 #[cfg(not(windows))]
 #[tauri::command]
+#[specta::specta]
 pub fn system_accent_color() -> Option<String> {
     None
 }

@@ -1,6 +1,29 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke as tauriInvoke } from '@tauri-apps/api/core'
+import { delayProxyByName } from 'tauri-plugin-mihomo-api'
 
 import { Notice } from '@/components/base'
+
+// Newer commands reject with { code, detail, operation }. Fluent notices expect Errors.
+async function invoke<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args)
+  } catch (error) {
+    if (error && typeof error === 'object' && 'detail' in error) {
+      throw Object.assign(new Error(String(error.detail)), error)
+    }
+    throw error instanceof Error ? error : new Error(String(error))
+  }
+}
+
+async function validateChange(result: Promise<IValidationOutcome>) {
+  const outcome = await result
+  if (outcome.status === 'invalid' || outcome.status === 'busy') {
+    throw new Error(outcome.message || 'Configuration update in progress')
+  }
+}
 
 export async function copyClashEnv() {
   return invoke<void>('copy_clash_env')
@@ -11,11 +34,11 @@ export async function getProfiles() {
 }
 
 export async function enhanceProfiles() {
-  return invoke<void>('enhance_profiles')
+  return validateChange(invoke('enhance_profiles'))
 }
 
 export async function patchProfilesConfig(profiles: IProfilesConfig) {
-  return invoke<void>('patch_profiles_config', { profiles })
+  return validateChange(invoke('patch_profiles_config', { profiles }))
 }
 
 export async function createProfile(
@@ -38,7 +61,7 @@ export async function readProfileFile(index: string) {
 }
 
 export async function saveProfileFile(index: string, fileData: string) {
-  return invoke<void>('save_profile_file', { index, fileData })
+  return validateChange(invoke('save_profile_file', { index, fileData }))
 }
 
 export async function importProfile(url: string) {
@@ -83,10 +106,6 @@ export async function getRuntimeYaml() {
   return invoke<string | null>('get_runtime_yaml')
 }
 
-export async function getRuntimeExists() {
-  return invoke<string[]>('get_runtime_exists')
-}
-
 export async function getRuntimeLogs() {
   return invoke<Record<string, [string, string][]>>('get_runtime_logs')
 }
@@ -119,7 +138,10 @@ export async function getAutotemProxy() {
 }
 
 export async function changeClashCore(clashCore: string) {
-  return invoke<any>('change_clash_core', { clashCore })
+  const failure = await invoke<{ detail: string } | null>('change_clash_core', {
+    clashCore,
+  })
+  if (failure) throw new Error(failure.detail)
 }
 
 export async function restartCore() {
@@ -153,7 +175,10 @@ export async function openLogsDir() {
 }
 
 export async function openWebUrl(url: string) {
-  return invoke<void>('open_web_url', { url })
+  const parsed = new URL(url)
+  if (!['http:', 'https:'].includes(parsed.protocol))
+    throw new Error('Invalid URL')
+  return invoke<void>('plugin:opener|open_url', { url: parsed.href })
 }
 
 export async function cmdGetProxyDelay(
@@ -161,13 +186,11 @@ export async function cmdGetProxyDelay(
   timeout: number,
   url?: string,
 ) {
-  // Backend bridges to the mihomo plugin, which URL-encodes the proxy name
-  // itself, so pass the raw name here (encoding it would double-encode).
-  return invoke<{ delay: number }>('clash_api_get_proxy_delay', {
+  return delayProxyByName(
     name,
-    url,
+    url || 'http://www.gstatic.com/generate_204',
     timeout,
-  })
+  )
 }
 
 export async function cmdTestDelay(url: string) {
@@ -196,7 +219,10 @@ export async function copyIconFile(
   path: string,
   name: 'common' | 'sysproxy' | 'tun',
 ) {
-  return invoke<void>('copy_icon_file', { path, name })
+  return invoke<string>('copy_icon_file', {
+    path,
+    iconInfo: { name, previous_t: '', current_t: '' },
+  })
 }
 
 export async function downloadIconCache(url: string, name: string) {
@@ -245,17 +271,13 @@ export async function listWebDavBackup() {
 
 // 配置校验结果（DNS 等）
 export interface IValidationOutcome {
-  status: 'valid' | 'invalid' | 'skipped'
+  status: 'valid' | 'invalid' | 'skipped' | 'busy'
   message?: string
 }
 
 // ===== Lightweight (轻量) 模式 =====
 export async function entryLightweightMode() {
   return invoke<void>('entry_lightweight_mode')
-}
-
-export async function exitLightweightMode() {
-  return invoke<void>('exit_lightweight_mode')
 }
 
 // ===== 端口占用检测 =====
@@ -265,11 +287,11 @@ export async function isPortInUse(port: number) {
 
 // ===== DNS 设置 =====
 export async function checkDnsConfigExists() {
-  return invoke<boolean>('check_dns_config_exists')
+  return (await invoke<string | null>('get_dns_config_content')) !== null
 }
 
 export async function getDnsConfigContent() {
-  return invoke<string>('get_dns_config_content')
+  return (await invoke<string | null>('get_dns_config_content')) ?? ''
 }
 
 export async function saveDnsConfig(dnsConfig: Record<string, any>) {
@@ -322,7 +344,9 @@ export async function getUnlockItems() {
 }
 
 export async function checkMediaUnlock() {
-  return invoke<IUnlockItem[]>('check_media_unlock')
+  return invoke<IUnlockItem[]>('check_media_unlock', {
+    onComplete: new Channel<IUnlockItem>(),
+  })
 }
 
 // ===== Home 仪表盘相关 =====
@@ -345,14 +369,6 @@ export async function getAppUptime() {
   return invoke<number>('get_app_uptime')
 }
 
-export async function appIsAdmin() {
-  return invoke<boolean>('app_is_admin')
-}
-
-export async function getRunningMode() {
-  return invoke<string>('get_running_mode')
-}
-
 export async function getSystemHostname() {
   return invoke<string>('get_system_hostname')
 }
@@ -361,14 +377,56 @@ export async function patchClashMode(payload: string) {
   return invoke<void>('patch_clash_mode', { payload })
 }
 
-// Privileged service (required for TUN mode on Windows). `is_service_available`
-// resolves to true when the service is reachable and REJECTS when it is not.
-export async function isServiceAvailable() {
-  return invoke<boolean>('is_service_available')
+export function getRuntimeState() {
+  return invoke<{
+    isAdmin: boolean
+    mode: 'Service' | 'Sidecar' | 'NotRunning'
+    service:
+      | 'unknown'
+      | 'ready'
+      | 'notInstalled'
+      | 'versionMismatch'
+      | 'unavailable'
+    serviceUsable: boolean
+    serviceNeedsAttention: boolean
+    pendingAction?: 'install' | 'uninstall' | 'reinstall' | 'forceReinstall'
+    sidecarAllowed: boolean
+    tunCapable: boolean
+    opInFlight: boolean
+    serviceUnavailableReason?: string
+  }>('get_runtime_state')
+}
+
+export async function upgradeCore() {
+  return invoke<{ upgraded: boolean }>('upgrade_clash_core', { force: false })
+}
+
+export function setDnsOverride(
+  profileUid: string,
+  enabled: boolean,
+  confirmation?: string,
+) {
+  return invoke<
+    { status: 'applied' } | { status: 'confirmation_required'; source: string }
+  >('set_dns_override', { profileUid, enabled, confirmation })
+}
+
+async function installServiceAction(cmd: string) {
+  const outcome = await invoke<
+    { status: 'installed' } | { status: 'sidecar'; reason: string }
+  >(cmd)
+  if (outcome.status === 'sidecar') throw new Error(outcome.reason)
+  // Installing only registers the service. Start the approved core before
+  // reporting success or letting the caller enable TUN.
+  await restartCore()
+}
+
+export function continueWithSidecar() {
+  return invoke<void>('continue_with_sidecar')
 }
 
 export async function installService() {
-  return invoke<void>('install_service')
+  return installServiceAction('install_service')
 }
 
 export async function uninstallService() {
@@ -376,9 +434,59 @@ export async function uninstallService() {
 }
 
 export async function reinstallService() {
-  return invoke<void>('reinstall_service')
+  return installServiceAction('reinstall_service')
 }
 
 export async function repairService() {
-  return invoke<void>('repair_service')
+  return installServiceAction('repair_service')
+}
+
+export async function saveProxyPorts(settings: Partial<IVergeConfig>) {
+  const result = await invoke<
+    | { status: 'saved' }
+    | { status: 'conflict'; port: number; transport: string }
+  >('save_proxy_ports', {
+    settings: {
+      mixedPort: settings.verge_mixed_port ?? 7897,
+      socks: {
+        port: settings.verge_socks_port ?? 7898,
+        enabled: !!settings.verge_socks_enabled,
+      },
+      http: {
+        port: settings.verge_port ?? 7899,
+        enabled: !!settings.verge_http_enabled,
+      },
+      redir: {
+        port: settings.verge_redir_port ?? 7895,
+        enabled: !!settings.verge_redir_enabled,
+      },
+      tproxy: {
+        port: settings.verge_tproxy_port ?? 7896,
+        enabled: !!settings.verge_tproxy_enabled,
+      },
+    },
+  })
+  if (result.status === 'conflict')
+    throw new Error(
+      result.transport.toUpperCase() + ' ' + result.port + ' in use',
+    )
+}
+
+export async function recordSelectedNode(groupName: string, node: string) {
+  await invoke<void>('record_selected_node', { groupName, node })
+  await invoke<void>('sync_tray_proxy_selection')
+}
+
+type DownloadEvent =
+  | { event: 'Started'; data: { contentLength?: number } }
+  | { event: 'Progress'; data: { chunkLength: number } }
+  | { event: 'Finished' }
+
+export function installUpdate(
+  version: string,
+  progress: (event: DownloadEvent) => void,
+) {
+  const onEvent = new Channel<DownloadEvent>()
+  onEvent.onmessage = progress
+  return invoke<boolean>('install_update', { version, onEvent })
 }

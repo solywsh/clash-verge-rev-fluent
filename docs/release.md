@@ -17,14 +17,12 @@ pnpm web:build         # 仅前端类型检查 + 构建（tsc --noEmit + vite bu
 - 工具链:Rust 由 `rust-toolchain.toml` 锁定(rustup 自动装);Node 21+(`.tool-versions`);pnpm via corepack。
 - 本地构建**不需要**签名密钥;只有 CI 发版做自更新签名时才需要。
 
-## 2. 内核(mihomo)更新走哪
+## 2. Mihomo 内核更新
 
-- 源:`scripts/check.mjs`,从 `github.com/MetaCubeX/mihomo/releases` 下载。
-- **当前锁定 `v1.19.25`**(`META_VERSION_PINNED`)。原因:mihomo 1.19.26 新增内置 `PassRule` 代理类型,
-  bundled `tauri-plugin-mihomo`(revert 分支)的 `ProxyType` 枚举不认识它,会导致 `get_proxies` 整包反序列化
-  失败、代理页为空。**插件支持 PassRule 后,把该常量改回从 `META_VERSION_URL` 取 latest 即可解锁。**
-- 内核作为 **sidecar 随安装包发布**(gitignored,构建时打包),所以终端用户的内核版本 = 发版时锁定的版本。
-- 同时 check.mjs 还下载 `clash-verge-rev/clash-verge-service`(TUN 特权服务)和 geodata,这些**保持上游源**不变。
+- 构建时，`pnpm run check` 和 `pnpm run prebuild` 都调用 `scripts/check.mjs`。稳定版由 `META_VERSION` 锁定在 `v1.19.34`，Alpha 版读取官方预发布版本号。脚本按目标平台和归档文件名核对缓存，版本变化会重新下载。Windows 安装包还会写入两套内核的 SHA-256。
+- 应用内可通过“设置 → Clash 设置 → Clash 内核 → 升级内核”更新当前通道。后端下载到临时文件，核对版本后替换并重启。服务模式还会请求管理员确认新的内核副本。替换或启动失败时，后端会在可恢复的情况下回滚。
+- 特权服务与应用的 IPC 依赖一起升级，下载版本由 `Cargo.lock` 决定。详见[服务版本管理](./service-version-pinning.md)。
+- 同步基线为 Clash Verge Rev `c83f7ad5`（v2.5.10）。本次按路径合并后端并适配 Fluent 前端。下次同步从此提交比较，保留本仓库的窗口、便携模式、发布地址和签名配置。
 
 ## 3. 应用自更新走哪
 

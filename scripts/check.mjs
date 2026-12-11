@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'fs'
 import fsp from 'fs/promises'
 import zlib from 'zlib'
@@ -93,30 +94,22 @@ async function getLatestAlphaVersion() {
       ...options,
       method: 'GET',
     })
-    let v = await response.text()
+    if (!response.ok) throw new Error('Alpha version HTTP ' + response.status)
+    const v = await response.text()
+    if (!/^alpha-[a-zA-Z0-9.-]+$/.test(v.trim()))
+      throw new Error('Invalid alpha version')
     META_ALPHA_VERSION = v.trim() // Trim to remove extra whitespaces
     log_info(`Latest alpha version: ${META_ALPHA_VERSION}`)
   } catch (error) {
     log_error('Error fetching latest alpha version:', error.message)
-    process.exit(1)
+    throw error
   }
 }
 
 /* ======= clash meta stable ======= */
-const META_VERSION_URL =
-  'https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt'
-const META_URL_PREFIX = `https://github.com/MetaCubeX/mihomo/releases/download`
-// Pinned mihomo (stable) version.
-//
-// mihomo 1.19.26 introduced a built-in `PassRule` proxy type. The bundled
-// tauri-plugin-mihomo (revert branch, used by the v2.5.1 backend) does not know
-// that ProxyType variant, so with a newer core `plugin:mihomo|get_proxies` fails
-// to deserialize the whole /proxies response ("error decoding response body")
-// and the proxy page renders empty. 1.19.25 is the last release before PassRule
-// and the core version upstream clash-verge-rev v2.5.1 shipped with.
-// Revisit once tauri-plugin-mihomo learns the newer ProxyType variants.
-const META_VERSION_PINNED = 'v1.19.25'
-let META_VERSION
+const META_URL_PREFIX = 'https://github.com/MetaCubeX/mihomo/releases/download'
+// Bump after validating the plugin and Fluent UI together.
+const META_VERSION = 'v1.19.34'
 
 const META_MAP = {
   'win32-x64': 'mihomo-windows-amd64-compatible',
@@ -130,15 +123,6 @@ const META_MAP = {
   'linux-arm': 'mihomo-linux-armv7',
   'linux-riscv64': 'mihomo-linux-riscv64',
   'linux-loong64': 'mihomo-linux-loong64',
-}
-
-// Resolve the stable mihomo version to download.
-//
-// Pinned to META_VERSION_PINNED (see note above) for plugin compatibility.
-// To go back to tracking latest, fetch META_VERSION_URL instead.
-async function getLatestReleaseVersion() {
-  META_VERSION = META_VERSION_PINNED
-  log_info(`Using pinned mihomo version: ${META_VERSION}`)
 }
 
 /*
@@ -198,9 +182,17 @@ async function resolveSidecar(binInfo) {
   const sidecarPath = path.join(sidecarDir, targetFile)
 
   await fsp.mkdir(sidecarDir, { recursive: true })
-  if (!FORCE && fs.existsSync(sidecarPath)) return
+  const stamp = sidecarPath + '.version'
+  if (
+    !FORCE &&
+    fs.existsSync(sidecarPath) &&
+    fs.existsSync(stamp) &&
+    (await fsp.readFile(stamp, 'utf8')).trim() === zipFile &&
+    (await fsp.stat(sidecarPath)).size > 0
+  )
+    return
 
-  const tempDir = path.join(TEMP_DIR, name)
+  const tempDir = path.join(TEMP_DIR, targetFile)
   const tempZip = path.join(tempDir, zipFile)
   const tempExe = path.join(tempDir, exeFile)
 
@@ -216,32 +208,12 @@ async function resolveSidecar(binInfo) {
         log_debug(`"${name}" entry name`, entry.entryName)
       })
       zip.extractAllTo(tempDir, true)
-      await fsp.rename(tempExe, sidecarPath)
+
       log_success(`unzip finished: "${name}"`)
-    } else if (zipFile.endsWith('.tgz')) {
-      // tgz
-      await fsp.mkdir(tempDir, { recursive: true })
-      await extract({
-        cwd: tempDir,
-        file: tempZip,
-        //strip: 1, // 可能需要根据实际的 .tgz 文件结构调整
-      })
-      const files = await fsp.readdir(tempDir)
-      log_debug(`"${name}" files in tempDir:`, files)
-      const extractedFile = files.find((file) => file.startsWith('虚空终端-'))
-      if (extractedFile) {
-        const extractedFilePath = path.join(tempDir, extractedFile)
-        await fsp.rename(extractedFilePath, sidecarPath)
-        log_success(`"${name}" file renamed to "${sidecarPath}"`)
-        execSync(`chmod 755 ${sidecarPath}`)
-        log_success(`chmod binary finished: "${name}"`)
-      } else {
-        throw new Error(`Expected file not found in ${tempDir}`)
-      }
     } else {
       // gz
       const readStream = fs.createReadStream(tempZip)
-      const writeStream = fs.createWriteStream(sidecarPath)
+      const writeStream = fs.createWriteStream(tempExe)
       await new Promise((resolve, reject) => {
         const onError = (error) => {
           log_error(`"${name}" gz failed:`, error.message)
@@ -251,17 +223,15 @@ async function resolveSidecar(binInfo) {
           .pipe(zlib.createGunzip().on('error', onError))
           .pipe(writeStream)
           .on('finish', () => {
-            execSync(`chmod 755 ${sidecarPath}`)
-            log_success(`chmod binary finished: "${name}"`)
             resolve()
           })
           .on('error', onError)
       })
     }
-  } catch (err) {
-    // 需要删除文件
-    await fsp.rm(sidecarPath, { recursive: true, force: true })
-    throw err
+    if (!(await fsp.stat(tempExe)).size) throw new Error('Empty core binary')
+    if (platform !== 'win32') await fsp.chmod(tempExe, 0o755)
+    await fsp.rename(tempExe, sidecarPath)
+    await fsp.writeFile(stamp, zipFile + '\n')
   } finally {
     // delete temp dir
     await fsp.rm(tempDir, { recursive: true, force: true })
@@ -333,6 +303,7 @@ async function resolveResource(binInfo) {
     method: 'GET',
     headers: { 'Content-Type': 'application/octet-stream' },
   })
+  if (!response.ok) throw new Error('HTTP ' + response.status + ' ' + url)
   const buffer = await response.arrayBuffer()
   await fsp.writeFile(path, new Uint8Array(buffer))
 
@@ -569,6 +540,12 @@ const resolveMmdb = () =>
     file: 'Country.mmdb',
     downloadURL: `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb`,
   })
+const resolveASNMmdb = () =>
+  resolveResource({
+    file: 'ASN.mmdb',
+    downloadURL:
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
+  })
 const resolveGeosite = () =>
   resolveResource({
     file: 'geosite.dat',
@@ -585,11 +562,28 @@ const resolveEnableLoopback = () =>
     downloadURL: `https://github.com/Kuingsmile/uwp-tool/releases/download/latest/enableLoopback.exe`,
   })
 
-const resolveWinSysproxy = () =>
-  resolveResource({
-    file: 'sysproxy.exe',
-    downloadURL: `https://github.com/clash-verge-rev/sysproxy/releases/download/${arch}/sysproxy.exe`,
-  })
+async function resolveCoreHashes() {
+  const lines = []
+  for (const [define, name] of [
+    ['MIHOMO_SHA256', 'verge-mihomo'],
+    ['MIHOMO_ALPHA_SHA256', 'verge-mihomo-alpha'],
+  ]) {
+    const sidecar = path.join(
+      cwd,
+      'src-tauri',
+      'sidecar',
+      name + '-' + SIDECAR_HOST + '.exe',
+    )
+    const digest = createHash('sha256')
+      .update(await fsp.readFile(sidecar))
+      .digest('hex')
+    lines.push('!define ' + define + ' "' + digest + '"')
+  }
+  await fsp.writeFile(
+    path.join(cwd, 'src-tauri/packages/windows/core-hashes.nsh'),
+    lines.join('\n') + '\n',
+  )
+}
 
 const tasks = [
   // { name: "clash", func: resolveClash, retry: 5 },
@@ -601,13 +595,14 @@ const tasks = [
   },
   {
     name: 'verge-mihomo',
-    func: () =>
-      getLatestReleaseVersion().then(() => resolveSidecar(clashMeta())),
+    func: () => resolveSidecar(clashMeta()),
     retry: 5,
   },
+  { name: 'core_hashes', func: resolveCoreHashes, retry: 1, winOnly: true },
   { name: 'plugin', func: resolvePlugin, retry: 5, winOnly: true },
   { name: 'service', func: resolveService, retry: 5 },
   { name: 'mmdb', func: resolveMmdb, retry: 5 },
+  { name: 'asn_mmdb', func: resolveASNMmdb, retry: 5 },
   { name: 'geosite', func: resolveGeosite, retry: 5 },
   { name: 'geoip', func: resolveGeoIP, retry: 5 },
   {
@@ -621,12 +616,6 @@ const tasks = [
     func: resolveServicePermission,
     retry: 5,
     unixOnly: platform === 'linux' || platform === 'darwin',
-  },
-  {
-    name: 'windows-sysproxy',
-    func: resolveWinSysproxy,
-    retry: 5,
-    winOnly: true,
   },
   {
     name: 'set_dns_script',

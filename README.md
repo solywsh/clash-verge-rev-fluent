@@ -24,7 +24,7 @@
 
 本仓库是 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 的一个**界面分支**：
 
-- **后端跟随上游**：Rust 后端、内核管理、配置生成等直接采用上游 Clash Verge Rev（当前对齐 **v2.5.1**），以降低维护成本、保持功能与稳定性。
+- **后端跟随上游**：Rust 后端、内核管理、配置生成等直接采用上游 Clash Verge Rev（当前对齐 **v2.5.10**），以降低维护成本、保持功能与稳定性。
 - **前端换肤为 Fluent UI**：界面从 MUI 迁移到 [`@fluentui/react-components`](https://react.fluentui.dev/)（Windows 11 风格),支持 **Mica 半透明**、**深色/浅色/跟随系统** 主题、随系统强调色生成的品牌色。
 - **主要面向 Windows**（x64/x86）。
 

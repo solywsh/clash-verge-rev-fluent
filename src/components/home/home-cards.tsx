@@ -30,17 +30,17 @@ import { BaseDialog, Notice } from '@/components/base'
 import { useClash } from '@/hooks/use-clash'
 import { useClashInfo } from '@/hooks/use-clash'
 import { useProfiles } from '@/hooks/use-profiles'
+import { useTraffic } from '@/hooks/use-traffic'
 import { useVerge } from '@/hooks/use-verge'
 import { useVisibility } from '@/hooks/use-visibility'
 import { getRules, getIpInfo, IpInfo, getClashConfig } from '@/services/api'
 import {
   getAppUptime,
   getSystemInfo,
-  getRunningMode,
-  appIsAdmin,
   patchClashConfig,
-  isServiceAvailable,
+  getRuntimeState,
   installService,
+  reinstallService,
 } from '@/services/cmds'
 import parseTraffic from '@/utils/parse-traffic'
 import { createMihomoWs } from '@/utils/websocket'
@@ -105,29 +105,7 @@ export const TrafficStatsCard = () => {
   const { clashInfo } = useClashInfo()
   const pageVisible = useVisibility()
 
-  const { data: traffic = { up: 0, down: 0 } } = useSWRSubscription<
-    ITrafficItem,
-    any,
-    'home-traffic' | null
-  >(
-    clashInfo && pageVisible ? 'home-traffic' : null,
-    (_key, { next }) => {
-      const s = createMihomoWs(
-        { stream: 'traffic' },
-        {
-          onmessage(event) {
-            next(null, JSON.parse(event.data) as ITrafficItem)
-          },
-          onerror(err) {
-            s.close()
-            next(err, { up: 0, down: 0 })
-          },
-        },
-      )
-      return () => s.close()
-    },
-    { fallbackData: { up: 0, down: 0 }, keepPreviousData: true },
-  )
+  const { traffic } = useTraffic(!!clashInfo && pageVisible)
 
   const { data: memory = { inuse: 0 } } = useSWRSubscription<
     { inuse: number },
@@ -358,17 +336,13 @@ export const ProxyTunCard = () => {
   const c = useStyles()
   const { verge, patchVerge } = useVerge()
 
-  // Service status: the command resolves to true when reachable and rejects
-  // when not, so treat any error as "not installed".
-  const {
-    data: serviceData,
-    error: serviceError,
-    mutate: mutateServiceStatus,
-  } = useSWR('isServiceAvailable', isServiceAvailable, {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
-  })
-  const serviceAvailable = serviceData === true && !serviceError
+  const { data: runtimeState, mutate: mutateServiceStatus } = useSWR(
+    'getRuntimeState',
+    getRuntimeState,
+  )
+  const serviceNeedsRepair =
+    runtimeState?.service === 'versionMismatch' ||
+    runtimeState?.service === 'unavailable'
 
   const [installOpen, setInstallOpen] = useState(false)
   const [installing, setInstalling] = useState(false)
@@ -380,7 +354,7 @@ export const ProxyTunCard = () => {
   const toggleTun = useLockFn(async (v: boolean) => {
     // Enabling TUN requires the privileged service. If it isn't installed,
     // open a guided install dialog instead of silently failing.
-    if (v && !serviceAvailable) {
+    if (v && !runtimeState?.tunCapable) {
       setInstallOpen(true)
       return
     }
@@ -390,7 +364,8 @@ export const ProxyTunCard = () => {
   const onInstall = useLockFn(async () => {
     try {
       setInstalling(true)
-      await installService()
+      if (serviceNeedsRepair) await reinstallService()
+      else await installService()
       await mutateServiceStatus()
       await patchVerge({ enable_tun_mode: true })
       Notice.success(t('Service Operation Success'), 1500)
@@ -424,14 +399,20 @@ export const ProxyTunCard = () => {
       <BaseDialog
         open={installOpen}
         title={t('Tun Mode')}
-        okBtn={t('Install Service')}
+        okBtn={t(serviceNeedsRepair ? 'Reinstall Service' : 'Install Service')}
         cancelBtn={t('Cancel')}
         loading={installing}
         onOk={onInstall}
         onCancel={() => setInstallOpen(false)}
         onClose={() => setInstallOpen(false)}
       >
-        <Body1>{t('Tun Mode Service Install Guide')}</Body1>
+        <Body1>
+          {t(
+            serviceNeedsRepair
+              ? 'Service needs repair'
+              : 'Tun Mode Service Install Guide',
+          )}
+        </Body1>
       </BaseDialog>
     </EnhancedCard>
   )
@@ -514,8 +495,8 @@ export const IpInfoCard = () => {
 export const SystemInfoCard = () => {
   const { t } = useTranslation()
   const { data: sysInfo } = useSWR('getSystemInfo', getSystemInfo)
-  const { data: runningMode = '' } = useSWR('getRunningMode', getRunningMode)
-  const { data: isAdmin = false } = useSWR('appIsAdmin', appIsAdmin)
+  const { data: state } = useSWR('getRuntimeState', getRuntimeState)
+  const { mode: runningMode = '', isAdmin = false } = state ?? {}
 
   // get_system_info 现在返回结构体（上游改动），直接取字段，回退到系统名/占位。
   const osVersion = sysInfo?.system_version || sysInfo?.system_name || '-'

@@ -31,15 +31,17 @@ import { useLockFn } from 'ahooks'
 import { useRef, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DialogRef, Notice } from '@/components/base'
+import { BaseDialog, DialogRef, Notice } from '@/components/base'
 import { useClash, useClashInfo } from '@/hooks/use-clash'
+import { useProfiles } from '@/hooks/use-profiles'
 import { useVerge } from '@/hooks/use-verge'
 import { updateGeoData } from '@/services/api'
 import { invoke_uwp_tool } from '@/services/cmds'
 import {
   checkDnsConfigExists,
   saveDnsConfig,
-  applyDnsConfig,
+  setDnsOverride,
+  saveProxyPorts,
 } from '@/services/cmds'
 import getSystem from '@/utils/get-system'
 
@@ -76,8 +78,8 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
   const { t } = useTranslation()
 
   const { clash, version, mutateClash, patchClash } = useClash()
-  const { verge, mutateVerge, patchVerge } = useVerge()
-  const { clashInfo, patchInfo } = useClashInfo()
+  const { verge, mutateVerge } = useVerge()
+  const { clashInfo, mutateInfo } = useClashInfo()
 
   const {
     ipv6,
@@ -97,19 +99,29 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
     if (verge_mixed_port) setMixedPort(verge_mixed_port)
   }, [verge_mixed_port])
 
-  // Quick "DNS Overwrite" master switch surfaced next to the expander arrow.
-  // Self-contained (does not depend on the DnsViewer being mounted/expanded):
-  // seeds a default DNS config file on first enable, flips the master
-  // `enable_dns_settings` flag, and applies/reverts immediately.
-  const toggleDnsOverwrite = async (enable: boolean) => {
-    if (enable) {
-      const exists = await checkDnsConfigExists()
-      if (!exists) await saveDnsConfig(buildDefaultDnsConfig(true))
-    }
-    await patchVerge({ enable_dns_settings: enable })
-    await applyDnsConfig(enable)
-    mutateClash()
-  }
+  const { profiles } = useProfiles()
+  const uid = profiles?.current
+  const dnsEnabled =
+    (uid && verge?.profile_dns_settings?.[uid]?.enabled) ??
+    verge?.enable_dns_settings ??
+    false
+  const [pendingDns, setPendingDns] = useState<{
+    uid: string
+    source: string
+  }>()
+  const toggleDnsOverwrite = useLockFn(
+    async (enable: boolean, confirmation?: typeof pendingDns) => {
+      if (!uid || (confirmation && confirmation.uid !== uid)) return
+      if (enable && !(await checkDnsConfigExists())) {
+        await saveDnsConfig(buildDefaultDnsConfig(true))
+      }
+      const result = await setDnsOverride(uid, enable, confirmation?.source)
+      if (result.status === 'confirmation_required') {
+        setPendingDns({ uid, source: result.source })
+      }
+      await Promise.all([mutateVerge(), mutateClash()])
+    },
+  )
 
   const saveMixedPort = useLockFn(async () => {
     if (mixedPort === (verge_mixed_port ?? clashInfo?.mixed_port)) return
@@ -119,8 +131,9 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
       return
     }
     try {
-      await patchInfo({ 'mixed-port': mixedPort })
-      await patchVerge({ verge_mixed_port: mixedPort })
+      if (!verge) return
+      await saveProxyPorts({ ...verge, verge_mixed_port: mixedPort })
+      await Promise.all([mutateInfo(), mutateVerge(), mutateClash()])
       Notice.success(t('Clash Port Modified'), 1000)
     } catch (err: any) {
       Notice.error(err.message || err.toString(), 4000)
@@ -140,9 +153,6 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
   const onChangeData = (patch: Partial<IConfigData>) => {
     mutateClash((old) => ({ ...(old! || {}), ...patch }), false)
   }
-  const onChangeVerge = (patch: Partial<IVergeConfig>) => {
-    mutateVerge({ ...verge, ...patch }, false)
-  }
   const onUpdateGeo = async () => {
     try {
       await updateGeoData()
@@ -161,6 +171,20 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
       {/* <ClashPortViewer ref={portRef} /> */}
       <ControllerViewer ref={ctrlRef} />
       <ClashCoreViewer ref={coreRef} />
+      <BaseDialog
+        open={!!pendingDns}
+        title={t('DNS Overwrite')}
+        okBtn={t('Confirm')}
+        cancelBtn={t('Cancel')}
+        onClose={() => setPendingDns(undefined)}
+        onCancel={() => setPendingDns(undefined)}
+        onOk={() => {
+          setPendingDns(undefined)
+          void toggleDnsOverwrite(true, pendingDns).catch(onError)
+        }}
+      >
+        {t('Replace subscription DNS settings?')}
+      </BaseDialog>
       <NetworkInterfaceViewer ref={networkRef} />
 
       {/* <SettingItem
@@ -248,17 +272,16 @@ const SettingClash = ({ onError, hideTitle }: Props) => {
         icon={<GlobeSearchRegular />}
         label={t('DNS Overwrite')}
         canExpand
-        content={<DnsViewer ref={dnsRef} />}
+        content={<DnsViewer ref={dnsRef} enabled={!!dnsEnabled} />}
       >
         <GuardState
-          value={verge?.enable_dns_settings ?? false}
+          value={!!dnsEnabled}
           valueProps="checked"
           onCatch={onError}
           onFormat={onSwitchFormat}
-          onChange={(e) => onChangeVerge({ enable_dns_settings: e })}
           onGuard={(e) => toggleDnsOverwrite(e)}
         >
-          <FluentSwitch />
+          <FluentSwitch disabled={!uid} />
         </GuardState>
       </FluentSettingItem>
 

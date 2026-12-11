@@ -31,7 +31,7 @@ sidecar→service 交接监视器），每一轮都重新提权，非管理员�
 
 **`Cargo.lock` 是唯一事实来源。**
 
-1. `src-tauri/Cargo.toml` 用精确 tag 锁定 crate：`tag = "v2.3.3"`。
+1. `src-tauri/Cargo.toml` 用精确 tag 锁定 crate：`tag = "v2.7.7"`。
 2. 两个下载脚本从 `Cargo.lock` 里读出 `clash_verge_service_ipc` 的版本，去
    `releases/download/v<version>/` 取同版本的归档，不再使用 `releases/latest`。
 3. 下载后在 `src-tauri/resources/.service-version` 写入版本戳。脚本只在版本戳与锁定版本一致时
@@ -50,18 +50,11 @@ pnpm run check          # 版本戳不匹配，会自动重新下载对应版本
 不要只改其中一半。改完务必确认 `Cargo.lock` 里的版本与
 `src-tauri/resources/.service-version` 一致。
 
-注意 v2.3.3 → v2.5.x 是**破坏性变更**：客户端 API 增加了 `OwnerCredentials` 参数，
-`get_version` 的返回类型从 `String` 变成 `ProtocolInfo`，还新增了 `set_system_proxy`。
-升级到 2.5.x 需要同步迁移 `src-tauri/src/core/service.rs`，属于后端整体跟进上游的工作，
-不是单独换个版本号就能完成的。
+从 v2.3.3 升级到 v2.7.7 时，后端已同步迁移到 `OwnerCredentials` 和 `ProtocolInfo`，
+并采用服务独立管理的内核副本。更新服务时要同时验证安装、内核交接、TUN 和服务不可用时的回退。
 
 ## 运行时的兜底
 
-即使版本对齐，`core/service.rs` 里仍有一道提权闸门，防止任何持续失败的原因再次演变成弹窗风暴：
-
-- 后台路径（`refresh()`，即启动流程与各类重试循环）每次运行**最多提权一次**。
-- 用户在 UAC 窗口点了"否"之后，后台路径彻底停手，不再尝试。
-  Windows 上的识别方式是 `runas` 返回退出码 `-1`（该 crate 在 ShellExecuteEx 失败时返回 `!0`，
-  并不会返回 `Err`）；Linux 看 pkexec 的 `126`；macOS 看 osascript 的 `User canceled`。
-- 设置页里用户主动点击的安装/卸载/重装/修复会重置闸门，所以手动操作永远能弹出授权窗口。
-- 重装时如果卸载那一步的授权被拒绝，就不再弹出安装的授权窗口。
+后台 `refresh()` 只确认服务是否就绪。安装、卸载、重装和修复走显式操作，
+由 `core/runstate` 串行管理。Windows 重新安装由安装器一次接管已有服务及内核，
+避免在后台重试中反复触发 UAC。服务不可用且应用未提权时，后端会拒绝开启 TUN。

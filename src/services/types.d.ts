@@ -35,6 +35,7 @@ interface IConfigData {
   'unified-delay': boolean
   tun: {
     stack: string
+    'dns-mode'?: string
     device: string
     'auto-route': boolean
     'auto-detect-interface': boolean
@@ -731,6 +732,7 @@ interface IVergeConfig {
   pac_file_content?: string
   enable_random_port?: boolean
   enable_dns_settings?: boolean
+  profile_dns_settings?: Record<string, { enabled: boolean }>
   verge_mixed_port?: number
   verge_socks_port?: number
   verge_redir_port?: number

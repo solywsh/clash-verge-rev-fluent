@@ -24,11 +24,7 @@ pub async fn update_launch() -> Result<()> {
         // 避免用户未开启自启却仍在开机时后台常驻服务。修改服务配置需提权（一次 UAC），
         // 失败（如用户拒绝 UAC）不影响 UI 自启本身，仅记录告警。
         if let Err(err) = crate::core::service::sync_service_start_type(is_enable) {
-            logging!(
-                warn,
-                Type::Service,
-                "同步服务开机自启失败（不影响 UI 自启）: {err}"
-            );
+            logging!(warn, Type::Service, "同步服务开机自启失败（不影响 UI 自启）: {err}");
         }
     }
 
@@ -44,31 +40,4 @@ pub async fn update_launch() -> Result<()> {
     }
 
     Ok(())
-}
-
-pub fn get_launch_status() -> Result<bool> {
-    #[cfg(target_os = "windows")]
-    {
-        let enabled = schtasks::is_auto_launch_enabled();
-        if let Ok(status) = enabled {
-            logging!(info, Type::System, "Auto-launch status (scheduled task): {status}");
-        }
-        enabled
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let app_handle = Handle::app_handle();
-        let autostart_manager = app_handle.autolaunch();
-        match autostart_manager.is_enabled() {
-            Ok(status) => {
-                logging!(info, Type::System, "Auto-launch status: {status}");
-                Ok(status)
-            }
-            Err(e) => {
-                logging!(error, Type::System, "Failed to get auto-launch status: {e}");
-                Err(anyhow::anyhow!("Failed to get auto-launch status: {}", e))
-            }
-        }
-    }
 }

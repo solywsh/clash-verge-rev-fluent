@@ -18,7 +18,7 @@ import useSWR from 'swr'
 import LogoSvg from '@/assets/image/logo.svg?react'
 import { DialogRef, Notice } from '@/components/base'
 import { tokens } from '@/pages/_fluent_theme'
-import { getSystemInfo, getRunningMode, appIsAdmin } from '@/services/cmds'
+import { getSystemInfo, getRuntimeState } from '@/services/cmds'
 import { checkUpdateThrottled } from '@/services/update-check'
 import { version as appVersion } from '@root/package.json'
 
@@ -95,8 +95,8 @@ export const SettingLandingHeader = () => {
   // Reuse the same SWR keys as the home page / update viewer so the data is
   // shared from cache instead of triggering duplicate IPC / network calls.
   const { data: sysInfo } = useSWR('getSystemInfo', getSystemInfo)
-  const { data: runningMode = '' } = useSWR('getRunningMode', getRunningMode)
-  const { data: isAdmin = false } = useSWR('appIsAdmin', appIsAdmin)
+  const { data: state } = useSWR('getRuntimeState', getRuntimeState)
+  const { mode: runningMode = '', isAdmin = false } = state ?? {}
   const {
     data: updateInfo,
     isValidating: validating,

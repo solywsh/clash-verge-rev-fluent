@@ -14,6 +14,7 @@ import Logo from '@/assets/image/logo.png'
 import { Notice } from '@/components/base'
 import { LayoutControl } from '@/components/layout/layout-control'
 import { LayoutTraffic } from '@/components/layout/layout-traffic'
+import { ServiceMigrationDialog } from '@/components/layout/service-migration-dialog'
 import { useCustomTheme } from '@/components/layout/use-custom-theme'
 import { useVerge } from '@/hooks/use-verge'
 import { getAxios } from '@/services/api'
@@ -87,6 +88,12 @@ const Layout = () => {
       mutate('getProxyProviders')
     })
 
+    addListener('verge://refresh-profiles', () => mutate('getProfiles'))
+    addListener('verge://refresh-proxy-config', () => mutate('getProxies'))
+    addListener('verge://run-state-changed', ({ payload }) => {
+      mutate('getRuntimeState', payload, false)
+    })
+
     // update the verge config
     addListener('verge://refresh-verge-config', () => mutate('getVergeConfig'))
 
@@ -103,6 +110,22 @@ const Layout = () => {
           navigate('/profile')
           Notice.error(msg)
           break
+        case 'dns_override::auto_disabled':
+          Notice.error(t('DNS override disabled after subscription change'))
+          mutate('getVergeConfig')
+          break
+        case 'service_core::repair_required':
+          Notice.error(t('Service needs repair'))
+          mutate('getRuntimeState')
+          break
+        case 'tun_mode::auto_disabled':
+          Notice.error(t('Tun Mode Service Required'))
+          mutate('getVergeConfig')
+          break
+        case 'core_start::error':
+        case 'config_validate::error':
+        case 'tun_mode::auto_disable_failed':
+        case 'error':
         case 'set_config::error':
           Notice.error(msg)
           break
@@ -140,6 +163,7 @@ const Layout = () => {
     <SWRConfig value={{ errorRetryCount: 3 }}>
       <ThemeProvider theme={theme}>
         <FluentProviderWithTheme>
+          <ServiceMigrationDialog />
           <header
             className="title-bar"
             style={{ height: 32 }}

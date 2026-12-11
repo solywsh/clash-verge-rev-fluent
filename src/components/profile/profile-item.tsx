@@ -12,7 +12,6 @@ import {
   Menu,
   CircularProgress,
 } from '@mui/material'
-import { open } from '@tauri-apps/plugin-shell'
 import { useLockFn } from 'ahooks'
 import dayjs from 'dayjs'
 import { useEffect, useRef, useState } from 'react'
@@ -24,6 +23,7 @@ import { ConfirmViewer } from '@/components/profile/confirm-viewer'
 import { EditorViewer } from '@/components/profile/editor-viewer'
 import { GroupsEditorViewer } from '@/components/profile/groups-editor-viewer'
 import { RulesEditorViewer } from '@/components/profile/rules-editor-viewer'
+import { openWebUrl as open } from '@/services/cmds'
 import {
   viewProfile,
   readProfileFile,

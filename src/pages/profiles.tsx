@@ -99,12 +99,7 @@ const ProfilePage = () => {
     }
   }, [])
 
-  const {
-    profiles = {},
-    activateSelected,
-    patchProfiles,
-    mutateProfiles,
-  } = useProfiles()
+  const { profiles = {}, patchProfiles, mutateProfiles } = useProfiles()
 
   const { data: chainLogs = {}, mutate: mutateLogs } = useSWR(
     'getRuntimeLogs',
@@ -148,7 +143,6 @@ const ProfilePage = () => {
       await patchProfiles({ current: profile })
       await mutateLogs()
       closeAllConnections()
-      await activateSelected()
       if (notifySuccess) {
         Notice.success(t('Profile Switched'), 1000)
       }
