@@ -38,7 +38,8 @@ env:
   RUST_BACKTRACE: short
   HUSKY: 0
 concurrency:
-  group: '${{ github.workflow }} - ${{ github.head_ref || github.ref }}'
+  # Test different platforms independently, cancelling only duplicate selections.
+  group: '${{ github.workflow }} - ${{ github.ref }} - ${{ toJSON(inputs) }}'
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -177,6 +178,13 @@ jobs:
           archive: false
           path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+      - name: Test Windows fresh install and service upgrade
+        if: matrix.id == 'windows' && github.event.inputs[matrix.input] == 'true'
+        shell: pwsh
+        env:
+          VERGE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./.github/scripts/test-windows-installer.ps1 -BundleDir 'target/${{ matrix.target }}/release/bundle/nsis'
 
       - name: Upload Artifacts (Windows)
         if: matrix.os == 'windows-latest' && github.event.inputs[matrix.input] == 'true'
