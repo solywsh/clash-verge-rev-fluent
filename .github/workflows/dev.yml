@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: true
+      run_macos_x86_64:
+        description: '运行 macOS Intel'
+        required: false
+        type: boolean
+        default: false
       run_windows_arm64:
         description: '运行 Windows ARM64'
         required: false
@@ -24,7 +29,8 @@ on:
         type: boolean
         default: true
 
-permissions: write-all
+permissions:
+  contents: read
 env:
   TAG_NAME: deploytest
   TAG_CHANNEL: DeployTest
@@ -51,6 +57,11 @@ jobs:
             bundle: dmg
             id: macos-aarch64
             input: run_macos_aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundle: dmg
+            id: macos-x86_64
+            input: run_macos_x86_64
           - os: windows-latest
             target: aarch64-pc-windows-msvc
             bundle: nsis
@@ -77,6 +88,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.99.1
 
       - name: Rust Cache
+        if: github.event.inputs[matrix.input] == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -107,6 +119,7 @@ jobs:
           cache: 'pnpm'
 
       - name: Pnpm Cache
+        if: github.event.inputs[matrix.input] == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.pnpm-store
@@ -141,15 +154,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Use the ad-hoc identity in tauri.macos.conf.json. Even an empty Apple certificate triggers an import.
         with:
           tauriScript: pnpm
           args: --target ${{ matrix.target }} -b ${{ matrix.bundle }}
+
+      - name: Verify macOS app signature and architecture
+        if: runner.os == 'macOS' && github.event.inputs[matrix.input] == 'true'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          app="target/$TARGET/release/bundle/macos/Clash Verge.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          arch="${TARGET%%-*}"
+          if [[ "$arch" == aarch64 ]]; then arch=arm64; fi
+          lipo -verify_arch "$arch" "$app/Contents/MacOS/clash-verge"
 
       - name: Upload Artifacts (macOS)
         if: matrix.os == 'macos-latest' && github.event.inputs[matrix.input] == 'true'

@@ -128,7 +128,7 @@
       "eslint -c eslint.config.ts --fix"
     ],
     "*.{ts,tsx,js,mjs,css,scss,json,yaml,yml}": [
-      "biome format --write"
+      "biome format --write --no-errors-on-unmatched"
     ]
   },
   "type": "module",
