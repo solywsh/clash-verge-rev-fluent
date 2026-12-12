@@ -55,12 +55,12 @@ jobs:
             input: run_windows
           - os: macos-latest
             target: aarch64-apple-darwin
-            bundle: dmg
+            bundle: app,dmg
             id: macos-aarch64
             input: run_macos_aarch64
           - os: macos-latest
             target: x86_64-apple-darwin
-            bundle: dmg
+            bundle: app,dmg
             id: macos-x86_64
             input: run_macos_x86_64
           - os: windows-latest
@@ -165,11 +165,21 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          app="target/$TARGET/release/bundle/macos/Clash Verge.app"
+          bundle="target/$TARGET/release/bundle"
+          images=("$bundle"/dmg/*.dmg)
+          [[ ${#images[@]} == 1 && -s "${images[0]}" ]]
+          mount_dir=$(mktemp -d "$RUNNER_TEMP/verge-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/Clash Verge.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           arch="${TARGET%%-*}"
           if [[ "$arch" == aarch64 ]]; then arch=arm64; fi
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/clash-verge"
+          for binary in clash-verge verge-mihomo verge-mihomo-alpha; do
+            lipo -verify_arch "$arch" "$app/Contents/MacOS/$binary"
+          done
+          test -s "$bundle/macos/Clash Verge.app.tar.gz"
+          test -s "$bundle/macos/Clash Verge.app.tar.gz.sig"
 
       - name: Upload Artifacts (macOS)
         if: matrix.os == 'macos-latest' && github.event.inputs[matrix.input] == 'true'
