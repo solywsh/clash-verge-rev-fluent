@@ -51,8 +51,9 @@ impl MixedPort {
 /// The session-only fallback outranks persisted choices.
 const fn resolve_desired(session_fallback: Option<u16>, selected: Option<u16>, merged: u16) -> u16 {
     match (session_fallback, selected) {
-        (Some(port), _) | (None, Some(port)) => port,
-        (None, None) => merged,
+        (Some(port), _) => port,
+        (None, None | Some(0)) => merged,
+        (None, Some(port)) => port,
     }
 }
 
@@ -78,6 +79,14 @@ mod tests {
         assert_eq!(resolve_desired(Some(7900), Some(9000), 8080), 7900);
         assert_eq!(resolve_desired(None, Some(9000), 8080), 9000);
         assert_eq!(resolve_desired(None, None, 8080), 8080);
+    }
+
+    #[test]
+    fn legacy_port_conflicts_never_select_a_disabled_listener() {
+        assert_eq!(resolve_desired(None, Some(7897), 7890), 7897);
+        assert_eq!(resolve_desired(None, Some(7890), 7897), 7890);
+        assert_eq!(resolve_desired(None, Some(0), 7890), 7890);
+        assert_eq!(resolve_desired(Some(7891), Some(7897), 7890), 7891);
     }
 
     #[tokio::test]

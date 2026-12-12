@@ -35,7 +35,7 @@ impl Config {
         let verge = Self::verge().await.latest_arc();
         // A retry must re-examine the port this session actually tried, not the one still named
         // on disk, or it keeps picking the same replacement instead of walking past it.
-        let selected_port = MixedPort::session_fallback().unwrap_or_else(|| clash.get_mixed_port());
+        let selected_port = MixedPort::desired().await;
         let bind_scope =
             ListenerBindScope::from_mapping(&clash.0).context("failed to derive mixed proxy listener scope")?;
 

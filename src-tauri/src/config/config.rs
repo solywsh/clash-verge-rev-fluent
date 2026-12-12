@@ -238,10 +238,9 @@ impl Config {
 
         resolve_provider_path_conflicts(&mut config, &dirs::app_home_dir()?)?;
         sanitize_tunnels_proxy(&mut config);
-        // Apply only to generated core config so the saved choice survives the next launch.
-        if let Some(port) = MixedPort::session_fallback() {
-            config.insert(MIXED_PORT_KEY.into(), port.into());
-        }
+        // Legacy profiles can disagree with the UI selection. Use the same port as
+        // the startup probe, system proxy and PAC, without persisting session fallbacks.
+        config.insert(MIXED_PORT_KEY.into(), MixedPort::desired().await.into());
 
         Self::runtime().await.edit_draft(|d| {
             *d = IRuntime {
