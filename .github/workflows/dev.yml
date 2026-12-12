@@ -176,7 +176,8 @@ jobs:
           arch="${TARGET%%-*}"
           if [[ "$arch" == aarch64 ]]; then arch=arm64; fi
           for binary in clash-verge verge-mihomo verge-mihomo-alpha; do
-            lipo -verify_arch "$arch" "$app/Contents/MacOS/$binary"
+            lipo "$app/Contents/MacOS/$binary" -verify_arch "$arch"
+            echo "Verified $binary ($arch)"
           done
           test -s "$bundle/macos/Clash Verge.app.tar.gz"
           test -s "$bundle/macos/Clash Verge.app.tar.gz.sig"
