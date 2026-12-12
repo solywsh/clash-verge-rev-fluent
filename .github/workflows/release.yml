@@ -94,8 +94,8 @@ jobs:
             echo "Using found update logs"
           fi
 
-          cat > release.txt << EOF
-          $UPDATE_LOGS
+          printf '%s\n' "$UPDATE_LOGS" > release.txt
+          cat >> release.txt << 'EOF'
 
           ## 下载地址
 
@@ -627,8 +627,8 @@ jobs:
             echo "Using found update logs"
           fi
 
-          cat > release.txt << EOF
-          $UPDATE_LOGS
+          printf '%s\n' "$UPDATE_LOGS" > release.txt
+          cat >> release.txt << 'EOF'
 
           ## 下载地址
 
