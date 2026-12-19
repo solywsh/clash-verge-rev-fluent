@@ -23,7 +23,7 @@ async function resolveUpdater() {
   })
 
   // get the latest publish tag
-  const tag = tags.find((t) => t.name.startsWith('v'))
+  const tag = tags.find((t) => /^v\d+\.\d+\.\d+$/.test(t.name))
 
   console.log(tag)
   console.log()
@@ -81,14 +81,14 @@ async function resolveUpdater() {
     }
   })
 
-  await Promise.allSettled(promises)
+  await Promise.all(promises)
   console.log(updateData)
 
-  // maybe should test the signature as well
-  // delete the null field
   Object.entries(updateData.platforms).forEach(([key, value]) => {
+    if (value.url && !value.signature) {
+      throw new Error(`Missing signature for ${key}`)
+    }
     if (!value.url) {
-      console.log(`[Error]: failed to parse release for "${key}"`)
       delete updateData.platforms[key]
     }
   })
@@ -149,7 +149,11 @@ async function getSignature(url) {
     headers: { 'Content-Type': 'application/octet-stream' },
   })
 
-  return response.text()
+  if (!response.ok)
+    throw new Error(`Failed to download ${url}: ${response.status}`)
+  const signature = (await response.text()).trim()
+  if (!signature) throw new Error(`Empty signature: ${url}`)
+  return signature
 }
 
-resolveUpdater().catch(console.error)
+await resolveUpdater()

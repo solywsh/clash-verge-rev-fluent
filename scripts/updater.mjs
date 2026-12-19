@@ -12,6 +12,16 @@ const ALPHA_TAG_NAME = 'updater-alpha'
 const ALPHA_UPDATE_JSON_FILE = 'update.json'
 const ALPHA_UPDATE_JSON_PROXY = 'update-proxy.json'
 
+// Tauri selects Linux updates by both CPU architecture and installed package type.
+const linuxPackages = [
+  ['_amd64.deb', 'linux-x86_64-deb'],
+  ['_arm64.deb', 'linux-aarch64-deb'],
+  ['_armhf.deb', 'linux-armv7-deb'],
+  ['.x86_64.rpm', 'linux-x86_64-rpm'],
+  ['.aarch64.rpm', 'linux-aarch64-rpm'],
+  ['.armhfp.rpm', 'linux-armv7-rpm'],
+]
+
 /// generate update.json
 /// upload to update tag's release asset
 async function resolveUpdater() {
@@ -93,16 +103,10 @@ async function processRelease(github, options, tag, isAlpha) {
       pub_date: new Date().toISOString(),
       platforms: {
         win64: { signature: '', url: '' }, // compatible with older formats
-        linux: { signature: '', url: '' }, // compatible with older formats
         darwin: { signature: '', url: '' }, // compatible with older formats
         'darwin-aarch64': { signature: '', url: '' },
         'darwin-intel': { signature: '', url: '' },
         'darwin-x86_64': { signature: '', url: '' },
-        'linux-x86_64': { signature: '', url: '' },
-        'linux-x86': { signature: '', url: '' },
-        'linux-i686': { signature: '', url: '' },
-        'linux-aarch64': { signature: '', url: '' },
-        'linux-armv7': { signature: '', url: '' },
         'windows-x86_64': { signature: '', url: '' },
         'windows-aarch64': { signature: '', url: '' },
         'windows-x86': { signature: '', url: '' },
@@ -165,35 +169,35 @@ async function processRelease(github, options, tag, isAlpha) {
       // darwin url (aarch)
       if (name.endsWith('aarch64.app.tar.gz')) {
         updateData.platforms['darwin-aarch64'].url = browser_download_url
-        // 使linux可以检查更新
-        updateData.platforms.linux.url = browser_download_url
-        updateData.platforms['linux-x86_64'].url = browser_download_url
-        updateData.platforms['linux-x86'].url = browser_download_url
-        updateData.platforms['linux-i686'].url = browser_download_url
-        updateData.platforms['linux-aarch64'].url = browser_download_url
-        updateData.platforms['linux-armv7'].url = browser_download_url
       }
       // darwin signature (aarch)
       if (name.endsWith('aarch64.app.tar.gz.sig')) {
         const sig = await getSignature(browser_download_url)
         updateData.platforms['darwin-aarch64'].signature = sig
-        updateData.platforms.linux.signature = sig
-        updateData.platforms['linux-x86_64'].signature = sig
-        updateData.platforms['linux-x86'].url = browser_download_url
-        updateData.platforms['linux-i686'].url = browser_download_url
-        updateData.platforms['linux-aarch64'].signature = sig
-        updateData.platforms['linux-armv7'].signature = sig
+      }
+
+      const linux = linuxPackages.find(([suffix]) => name.endsWith(suffix))
+      if (linux) {
+        const sig = release.assets.find((file) => file.name === `${name}.sig`)
+        if (!sig) {
+          if (isAlpha) return
+          throw new Error(`Missing signature for ${name}`)
+        }
+        updateData.platforms[linux[1]] = {
+          url: browser_download_url,
+          signature: await getSignature(sig.browser_download_url),
+        }
       }
     })
 
-    await Promise.allSettled(promises)
+    await Promise.all(promises)
     console.log(updateData)
 
-    // maybe should test the signature as well
-    // delete the null field
     Object.entries(updateData.platforms).forEach(([key, value]) => {
+      if (value.url && !value.signature) {
+        throw new Error(`Missing signature for ${key}`)
+      }
       if (!value.url) {
-        console.log(`[Error]: failed to parse release for "${key}"`)
         delete updateData.platforms[key]
       }
     })
@@ -297,8 +301,10 @@ async function processRelease(github, options, tag, isAlpha) {
         `Failed to process ${isAlpha ? 'alpha' : 'stable'} release:`,
         error.message,
       )
+      if (!isAlpha) throw error
     }
   } catch (error) {
+    if (!isAlpha) throw error
     if (error.status === 404) {
       console.log(`Release not found for tag: ${tag.name}, skipping...`)
     } else {
@@ -314,7 +320,11 @@ async function getSignature(url) {
     headers: { 'Content-Type': 'application/octet-stream' },
   })
 
-  return response.text()
+  if (!response.ok)
+    throw new Error(`Failed to download ${url}: ${response.status}`)
+  const signature = (await response.text()).trim()
+  if (!signature) throw new Error(`Empty signature: ${url}`)
+  return signature
 }
 
-resolveUpdater().catch(console.error)
+await resolveUpdater()
