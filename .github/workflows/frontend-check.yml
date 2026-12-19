@@ -23,6 +23,7 @@ jobs:
           filters: |
             frontend:
               - 'src/**'
+              - 'scripts/portable*.mjs'
               - '**/*.js'
               - '**/*.ts'
               - '**/*.tsx'
@@ -65,6 +66,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
         if: steps.check_frontend.outputs.frontend == 'true'
+
+      - name: Test portable packaging
+        if: steps.check_frontend.outputs.frontend == 'true'
+        run: node --test scripts/portable.test.mjs
 
       - name: Run Prettier check
         if: steps.check_frontend.outputs.frontend == 'true'

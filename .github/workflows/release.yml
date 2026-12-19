@@ -144,6 +144,14 @@ jobs:
           fi
 
           IFS=$'\t' read -r release_id _ asset_count release_url <<< "$matches"
+          assets=$(gh api "repos/{owner}/{repo}/releases/$release_id/assets" --paginate --jq '.[] | select(.state == "uploaded" and .size > 0) | .name')
+          for arch in x64 arm64; do
+            file="Clash.Verge_${VERSION}_${arch}_fixed_webview2_portable.zip"
+            if ! grep -Fxq "$file" <<< "$assets"; then
+              echo "::error::Missing portable archive: $file"
+              exit 1
+            fi
+          done
           echo "Publishing release $release_id ($release_url) with $asset_count assets."
 
           gh api --method PATCH repos/{owner}/{repo}/releases/"$release_id" \
@@ -511,10 +519,16 @@ jobs:
             Rename-Item $file.FullName $newName
           }
 
+      - name: Build and verify portable ZIP
+        id: portable
+        run: pnpm portable-fixed-webview2 ${{ matrix.target }}
+
       - name: Attest Windows bundles
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: target/${{ matrix.target }}/release/bundle/nsis/*setup*
+          subject-path: |
+            target/${{ matrix.target }}/release/bundle/nsis/*setup*
+            ${{ steps.portable.outputs.file }}
 
       - name: Upload Release
         uses: softprops/action-gh-release@v3
@@ -525,12 +539,10 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           draft: true
           prerelease: ${{ contains(github.ref_name, '-rc') }}
-          files: target/${{ matrix.target }}/release/bundle/nsis/*setup*
-
-      - name: Portable Bundle
-        run: pnpm portable-fixed-webview2 ${{ matrix.target }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: true
+          files: |
+            target/${{ matrix.target }}/release/bundle/nsis/*setup*
+            ${{ steps.portable.outputs.file }}
 
   release-update:
     if: ${{ !contains(github.ref_name, '-rc') }}

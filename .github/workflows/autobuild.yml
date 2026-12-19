@@ -483,6 +483,10 @@ jobs:
             Rename-Item $file.FullName $newName
           }
 
+      - name: Build and verify portable ZIP
+        id: portable
+        run: pnpm portable-fixed-webview2 ${{ matrix.target }}
+
       - name: Upload Release
         uses: softprops/action-gh-release@v3
         with:
@@ -490,12 +494,10 @@ jobs:
           name: "Clash Verge Rev ${{ env.TAG_CHANNEL }}"
           prerelease: true
           token: ${{ secrets.GITHUB_TOKEN }}
-          files: target/${{ matrix.target }}/release/bundle/nsis/*setup*
-
-      - name: Portable Bundle
-        run: pnpm portable-fixed-webview2 ${{ matrix.target }} --${{ env.TAG_NAME }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: true
+          files: |
+            target/${{ matrix.target }}/release/bundle/nsis/*setup*
+            ${{ steps.portable.outputs.file }}
 
   notify-telegram:
     name: Notify Telegram
