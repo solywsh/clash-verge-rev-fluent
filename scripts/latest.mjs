@@ -40,17 +40,23 @@ function requireAsset(assets, name) {
   return matches[0]
 }
 
-export function buildLatest({ version, notes, assets, download }) {
+export function buildLatest({
+  version,
+  notes,
+  assets,
+  download,
+  repo = process.env.GITHUB_REPOSITORY,
+  tag = `v${version}`,
+}) {
   if (!notes.trim() || /Draft release, will be updated later/i.test(notes)) {
     throw new Error('Missing release notes or draft placeholder')
   }
 
+  // Draft browser_download_url values contain a temporary untagged-* path.
+  const base = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`
   const platforms = {}
   for (const [name, ...keys] of packages(version)) {
     const asset = requireAsset(assets, name)
-    if (!asset.browser_download_url?.startsWith('https://')) {
-      throw new Error(`Missing download URL for ${name}`)
-    }
     const sig = requireAsset(assets, name + '.sig')
     const bytes = download(sig)
     const signature = bytes.toString('utf8').trim()
@@ -64,7 +70,10 @@ export function buildLatest({ version, notes, assets, download }) {
       throw new Error(`Invalid signature file: ${sig.name}`)
     }
     for (const key of keys) {
-      platforms[key] = { signature, url: asset.browser_download_url }
+      platforms[key] = {
+        signature,
+        url: `${base}/${encodeURIComponent(asset.name)}`,
+      }
     }
   }
   return {
@@ -123,6 +132,8 @@ async function publishLatest() {
     ? await resolveUpdateLogDefault()
     : await resolveUpdateLog(tag)
   const latest = buildLatest({
+    repo,
+    tag,
     version,
     notes,
     assets: release.assets,

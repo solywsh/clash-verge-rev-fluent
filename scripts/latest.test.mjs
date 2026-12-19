@@ -25,13 +25,29 @@ function fixture(version = '2.5.9') {
       name,
       state: 'uploaded',
       size: download({ name }).length,
-      browser_download_url: 'https://example.org/releases/' + name,
+      browser_download_url:
+        'https://github.com/test/repo/releases/download/untagged-123/' + name,
       digest:
         'sha256:' +
         createHash('sha256').update(download({ name })).digest('hex'),
     }))
-  return { version, notes: '### 更新\r\n\r\n本次更新', assets, download }
+  return {
+    repo: 'test/repo',
+    version,
+    notes: '### 更新\r\n\r\n本次更新',
+    assets,
+    download,
+  }
 }
+
+test('replaces temporary draft links with the final release tag for every platform', () => {
+  const { platforms } = buildLatest(fixture())
+  for (const { url } of Object.values(platforms)) {
+    assert.ok(
+      url.startsWith('https://github.com/test/repo/releases/download/v2.5.9/'),
+    )
+  }
+})
 
 test('keeps Tauri aliases and matches both ARM installers to their own signatures', () => {
   const result = buildLatest(fixture())
@@ -65,8 +81,11 @@ test('uses only the selected AutoBuild version even with old assets', () => {
   data.assets.unshift(
     ...fixture('2.5.8').assets.filter((a) => a.name.includes('2.5.8')),
   )
-  const result = buildLatest(data)
-  assert.ok(result.platforms['linux-armv7-rpm'].url.includes(data.version))
+  const result = buildLatest({ ...data, tag: 'autobuild' })
+  assert.equal(
+    decodeURIComponent(result.platforms['linux-armv7-rpm'].url),
+    `https://github.com/test/repo/releases/download/autobuild/Clash.Verge-${data.version}-1.armhfp.rpm`,
+  )
   assert.equal(result.version, data.version)
 })
 
