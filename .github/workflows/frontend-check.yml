@@ -24,6 +24,10 @@ jobs:
             frontend:
               - 'src/**'
               - 'scripts/portable*.mjs'
+              - 'scripts/latest*.mjs'
+              - 'scripts/updatelog.mjs'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/autobuild.yml'
               - '**/*.js'
               - '**/*.ts'
               - '**/*.tsx'
@@ -70,6 +74,10 @@ jobs:
       - name: Test portable packaging
         if: steps.check_frontend.outputs.frontend == 'true'
         run: node --test scripts/portable.test.mjs
+
+      - name: Test release manifest
+        if: steps.check_frontend.outputs.frontend == 'true'
+        run: node --test scripts/latest.test.mjs
 
       - name: Run Prettier check
         if: steps.check_frontend.outputs.frontend == 'true'

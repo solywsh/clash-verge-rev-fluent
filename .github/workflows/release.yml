@@ -71,6 +71,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.15.0"
+
       - name: Fetch UPDATE logs
         id: fetch_update_logs
         run: bash ./scripts/extract_update_logs.sh
@@ -152,6 +156,9 @@ jobs:
               exit 1
             fi
           done
+          if [[ "$TAG_NAME" != *-rc* ]]; then
+            node scripts/latest.mjs "$release_id"
+          fi
           echo "Publishing release $release_id ($release_url) with $asset_count assets."
 
           gh api --method PATCH repos/{owner}/{repo}/releases/"$release_id" \
@@ -233,7 +240,6 @@ jobs:
           echo "Rust target ${{ matrix.target }} installed."
 
       - name: Tauri build
-        # 上游 5.24 修改了 latest.json 的生成逻辑，且依赖 tauri-plugin-update 2.10.0 暂未发布，故锁定在 0.5.23 版本
         uses: tauri-apps/tauri-action@v0.6.2
         env:
           NODE_OPTIONS: "--max_old_space_size=4096"
@@ -244,12 +250,12 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Clash Verge Rev ${{ github.ref_name }}"
-          releaseBody: "Draft release, will be updated later."
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-rc') }}
           tauriScript: pnpm
           args: --target ${{ matrix.target }}
-          includeUpdaterJson: true
+          # Generate one manifest after all jobs, including Linux ARM, have uploaded.
+          includeUpdaterJson: false
 
       - name: Attest Windows bundles
         if: matrix.os == 'windows-latest'

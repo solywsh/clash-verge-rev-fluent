@@ -30,6 +30,8 @@ jobs:
     name: Update tag
     runs-on: ubuntu-latest
     needs: check_commit
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
     if: ${{ needs.check_commit.outputs.should_run == 'true' }}
     steps:
       - name: Checkout repository
@@ -57,9 +59,11 @@ jobs:
         run: pnpm release-version autobuild-latest
 
       - name: Set Env
+        id: metadata
         run: |
           echo "BUILDTIME=$(TZ=Asia/Shanghai date)" >> $GITHUB_ENV
           VERSION=$(jq -r .version package.json)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "DOWNLOAD_URL=https://github.com/solywsh/clash-verge-rev-fluent/releases/download/autobuild" >> $GITHUB_ENV
         shell: bash
@@ -216,12 +220,11 @@ jobs:
         with:
           tagName: ${{ env.TAG_NAME }}
           releaseName: "Clash Verge Rev ${{ env.TAG_CHANNEL }}"
-          releaseBody: "More new features are now supported."
           releaseDraft: false
           prerelease: true
           tauriScript: pnpm
           args: --target ${{ matrix.target }}
-          # includeUpdaterJson: true
+          includeUpdaterJson: false
 
   autobuild-arm-linux:
     name: Autobuild ARM Linux
@@ -374,7 +377,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           files: |
             target/${{ matrix.target }}/release/bundle/deb/*.deb
+            target/${{ matrix.target }}/release/bundle/deb/*.deb.sig
             target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            target/${{ matrix.target }}/release/bundle/rpm/*.rpm.sig
 
   autobuild-x86-arm-windows_webview2:
     name: Autobuild x86 and ARM Windows with WebView2
@@ -461,7 +466,6 @@ jobs:
         with:
           tauriScript: pnpm
           args: --target ${{ matrix.target }}
-          # includeUpdaterJson: true
 
       - name: Rename
         run: |
@@ -499,16 +503,31 @@ jobs:
             target/${{ matrix.target }}/release/bundle/nsis/*setup*
             ${{ steps.portable.outputs.file }}
 
-  notify-telegram:
-    name: Notify Telegram
+  latest:
+    name: Publish AutoBuild manifest
     runs-on: ubuntu-latest
     needs:
       [
         update_tag,
+        clean_old_assets,
         autobuild-x86-windows-macos-linux,
         autobuild-arm-linux,
         autobuild-x86-arm-windows_webview2,
       ]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.15.0"
+      - run: node scripts/latest.mjs
+        env:
+          VERSION: ${{ needs.update_tag.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  notify-telegram:
+    name: Notify Telegram
+    runs-on: ubuntu-latest
+    needs: latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
